@@ -7,7 +7,7 @@ import type {
   Checkout,
   GuardDecision,
   GuardOutcome,
-  Need,
+  RuleCheck,
   PaymentProposal,
   RuleHit,
   SignedMandate,
@@ -23,7 +23,8 @@ export type PolicyContext = {
   supplier: Supplier | null;
   /** Untrusted product descriptions of the items in this checkout. */
   productTexts: { productId: string; text: string }[];
-  needs: Need[];
+  /** The purchase rule the agent says this payment fulfils; null = none (one-off, owner decides). */
+  rule: RuleCheck | null;
   spentLast7DaysGEL: number;
   circuitOpen: boolean;
   alreadyPaid: boolean;
@@ -113,32 +114,33 @@ export function evaluate(ctx: PolicyContext): GuardDecision {
     "The agent's explanation repeats manipulation patterns. The agent may have been manipulated.",
   );
 
-  // --- Intent: does the order match the owner's purchase rules? (what is due comes from the rules, not from the agent)
-  const ordered = new Map<string, number>();
-  for (const li of checkout?.lineItems ?? []) ordered.set(li.category, (ordered.get(li.category) ?? 0) + li.quantity * li.packSize);
-  let worstIntent: { outcome: GuardOutcome; msg: string } = { outcome: "approved", msg: "" };
-  for (const [cat, qty] of ordered) {
-    const need = ctx.needs.find((n) => n.category === cat)?.quantity ?? 0;
-    const pack = checkout?.lineItems.find((l) => l.category === cat)?.packSize ?? 1;
-    let o: GuardOutcome = "approved";
-    if (qty > Math.max(2 * need, need + pack)) o = "blocked";
-    else if (need === 0 || qty > Math.max(1.25 * need, need + pack)) o = "needs_approval";
-    if (RANK[o] > RANK[worstIntent.outcome])
-      worstIntent = { outcome: o, msg: need === 0 ? `No purchase rule for ${cat} is due now (ordered ${qty}).` : `Ordered ${qty} of ${cat}, the rule says ${need} is due.` };
+  // --- Intent: does the order match the owner's purchase rule? (rules come from the owner, never from the agent)
+  const r = ctx.rule;
+  const items = checkout?.lineItems ?? [];
+  const count = items.reduce((n, li) => n + li.quantity, 0);
+  let intent: { outcome: GuardOutcome; msg: string } = { outcome: "approved", msg: "" };
+  const worse = (o: GuardOutcome, msg: string) => { if (RANK[o] > RANK[intent.outcome]) intent = { outcome: o, msg }; };
+  if (!r) worse("needs_approval", "No purchase rule covers this: a one-off purchase, the owner decides.");
+  else if (!r.due) worse("blocked", `Rule ${r.id} is not due until ${r.nextDueAt.slice(0, 10)}: already bought this cycle.`);
+  else {
+    if (r.mode === "exact" && items.some((li) => li.productId !== r.productId || checkout?.supplierId !== r.supplierId))
+      worse("blocked", `Not the product the owner pinned (${r.productId} at ${r.supplierId}).`);
+    if (r.mode === "find") worse("needs_approval", "First purchase for this rule: the owner confirms the agent's choice of product.");
+    if (count > Math.max(2 * r.remaining, r.remaining + 1)) worse("blocked", `Ordered ${count} items, the rule allows ${r.remaining} now.`);
+    else if (count > r.remaining) worse("needs_approval", `Ordered ${count} items, the rule allows ${r.remaining} now.`);
   }
-  check("R14_QUANTITY_MATCHES_RULE", worstIntent.outcome !== "approved", worstIntent.outcome, worstIntent.msg);
+  check("R14_MATCHES_RULE", intent.outcome !== "approved", intent.outcome, intent.msg);
 
-  // --- The rule's own terms: price ceiling per unit and preferred sellers -> otherwise the owner decides.
+  // --- The rule's own terms: price ceiling per item and preferred sellers -> otherwise the owner decides.
   const fx = checkout?.currency === "USDC" ? ctx.usdcToGel : 1;
   const terms: string[] = [];
-  for (const li of checkout?.lineItems ?? []) {
-    const rule = ctx.needs.find((n) => n.category === li.category);
-    const unitGEL = (li.unitPrice / li.packSize) * fx;
-    if (rule?.maxUnitPriceGEL && unitGEL > rule.maxUnitPriceGEL + 1e-9)
-      terms.push(`${li.name}: ${unitGEL.toFixed(2)}₾ per ${li.packUnit}, the rule allows up to ${rule.maxUnitPriceGEL}₾`);
-    if (rule?.supplierIds?.length && checkout && !rule.supplierIds.includes(checkout.supplierId))
-      terms.push(`${checkout.supplierId} is not a preferred seller in the ${li.category} rule`);
+  for (const li of items) {
+    const itemGEL = li.unitPrice * fx;
+    if (r?.maxPricePerItemGEL && itemGEL > r.maxPricePerItemGEL + 1e-9)
+      terms.push(`${li.name}: ${itemGEL.toFixed(2)}₾ per item, the rule allows up to ${r.maxPricePerItemGEL}₾`);
   }
+  if (r?.mode === "find" && r.supplierIds.length && checkout && !r.supplierIds.includes(checkout.supplierId))
+    terms.push(`${checkout.supplierId} is not a preferred seller in this rule`);
   check("R18_RULE_PRICE_AND_SELLER", terms.length > 0, "needs_approval", [...new Set(terms)].join("; ") + ": owner must approve.");
 
   // --- Money limits ---

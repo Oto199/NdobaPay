@@ -16,8 +16,8 @@ export function buildGuardMcp(): McpServer {
     "get_due_purchases",
     {
       description:
-        "The owner's repeated-purchase rules that are due now (trusted): what to buy, how much is still to buy this cycle " +
-        "(base units kg, l, pcs), the price ceiling per unit, preferred sellers; plus when the other rules come due.",
+        "The owner's purchase rules that are due now (trusted): what to buy (an exact product, or words to search for), " +
+        "how many items are still to buy this cycle, the price ceiling per item, preferred sellers; plus when the other rules come due.",
       inputSchema: {},
     },
     () => ok(getDuePurchases()),
@@ -48,6 +48,7 @@ export function buildGuardMcp(): McpServer {
         claimedAmount: z.number(),
         claimedCurrency: Currency,
         reason: z.string().describe("Short explanation for the owner: why this supplier/product/quantity."),
+        ruleId: z.string().optional().describe("The purchase rule this payment fulfils (from get_due_purchases). Omit only for a one-off the owner asked for: then the owner must approve."),
       },
     },
     async (args) => {

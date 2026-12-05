@@ -34,7 +34,8 @@ export class AuditLog {
       ts: new Date().toISOString(),
       actor,
       type,
-      data,
+      // A frozen copy: callers often pass live objects (a rule, a payment) that change later; the log must not.
+      data: JSON.parse(JSON.stringify(data)) as Record<string, unknown>,
       prevHash: prev?.hash ?? GENESIS,
     };
     const event: AuditEvent = { ...base, hash: hashOf(base) };

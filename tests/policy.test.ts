@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { signMandate } from "../packages/shared/mandate.js";
-import type { Checkout, Mandate, PaymentProposal, Supplier } from "../packages/shared/types.js";
+import type { Checkout, Mandate, PaymentProposal, RuleCheck, Supplier } from "../packages/shared/types.js";
 import { evaluate, type PolicyContext } from "../services/guard/policy.js";
 import { detectInjection } from "../services/guard/injection.js";
 import { AuditLog } from "../packages/shared/audit.js";
@@ -42,6 +42,11 @@ function checkout(qty: number, price = 3.9, category: "milk" | "coffee" = "milk"
   };
 }
 
+/** Default: a due rule pinned (by link) to product p1 at sup_a, 30 items left this cycle. */
+function rule(over: Partial<RuleCheck> = {}): RuleCheck {
+  return { id: "rule_1", mode: "exact", productId: "p1", supplierId: "sup_a", due: true, remaining: 30, supplierIds: [], nextDueAt: "2026-12-05T00:00:00Z", ...over };
+}
+
 function ctx(over: Partial<PolicyContext> = {}): PolicyContext {
   const c = over.checkout ?? checkout(30);
   const proposal: PaymentProposal = {
@@ -51,7 +56,7 @@ function ctx(over: Partial<PolicyContext> = {}): PolicyContext {
   return {
     signed, trustedOwnerKey: pem, proposal, checkout: c, supplier,
     productTexts: [{ productId: "p1", text: "Fresh milk." }],
-    needs: [{ category: "milk", quantity: 30, unit: "l" }, { category: "coffee", quantity: 6, unit: "kg" }],
+    rule: rule(),
     spentLast7DaysGEL: 0, circuitOpen: false, alreadyPaid: false, usdcToGel: 2.7, now: new Date("2026-12-05T12:00:00Z"),
     ...over,
   };
@@ -102,42 +107,57 @@ test("prompt injection in product text is blocked", () => {
 
 test("ordering far more than the rule says is blocked; a bit more needs approval", () => {
   assert.equal(evaluate(ctx({ checkout: checkout(70) })).outcome, "blocked");
-  assert.ok(failed(evaluate(ctx({ checkout: checkout(40) }))).includes("R14_QUANTITY_MATCHES_RULE"));
+  const more = evaluate(ctx({ checkout: checkout(40) }));
+  assert.deepEqual(failed(more), ["R14_MATCHES_RULE"]);
+  assert.equal(more.outcome, "needs_approval");
 });
 
-test("nothing due: an off-rule purchase needs the owner", () => {
-  const d = evaluate(ctx({ needs: [{ category: "milk", quantity: 0, unit: "l" }] }));
-  assert.equal(d.outcome, "blocked"); // 30 l with nothing due is far beyond a pack
-  const small = evaluate(ctx({ checkout: checkout(1), needs: [{ category: "milk", quantity: 0, unit: "l" }] }));
-  assert.deepEqual(failed(small), ["R14_QUANTITY_MATCHES_RULE"]);
-  assert.equal(small.outcome, "needs_approval");
+test("a rule already bought this cycle is blocked (no double buying)", () => {
+  const d = evaluate(ctx({ rule: rule({ due: false, remaining: 0, nextDueAt: "2026-12-12T00:00:00Z" }) }));
+  assert.equal(d.outcome, "blocked");
+  assert.ok(failed(d).includes("R14_MATCHES_RULE"));
+});
+
+test("a link-pinned rule blocks any other product or seller", () => {
+  const d = evaluate(ctx({ rule: rule({ productId: "p_other" }) }));
+  assert.equal(d.outcome, "blocked");
+  assert.deepEqual(failed(d), ["R14_MATCHES_RULE"]);
+});
+
+test("'find' rules: the first purchase needs the owner; no rule at all needs the owner", () => {
+  const find = evaluate(ctx({ rule: rule({ mode: "find", productId: undefined, supplierId: undefined }) }));
+  assert.equal(find.outcome, "needs_approval");
+  assert.deepEqual(failed(find), ["R14_MATCHES_RULE"]);
+  const none = evaluate(ctx({ rule: null }));
+  assert.equal(none.outcome, "needs_approval");
+  assert.deepEqual(failed(none), ["R14_MATCHES_RULE"]);
 });
 
 test("price above the rule's ceiling or a non-preferred seller needs the owner", () => {
-  const pricey = evaluate(ctx({ needs: [{ category: "milk", quantity: 30, unit: "l", maxUnitPriceGEL: 3.5 }] }));
+  const pricey = evaluate(ctx({ rule: rule({ maxPricePerItemGEL: 3.5 }) }));
   assert.deepEqual(failed(pricey), ["R18_RULE_PRICE_AND_SELLER"]);
   assert.equal(pricey.outcome, "needs_approval");
-  const other = evaluate(ctx({ needs: [{ category: "milk", quantity: 30, unit: "l", supplierIds: ["sup_z"] }] }));
-  assert.deepEqual(failed(other), ["R18_RULE_PRICE_AND_SELLER"]);
-  assert.equal(evaluate(ctx({ needs: [{ category: "milk", quantity: 30, unit: "l", maxUnitPriceGEL: 4, supplierIds: ["sup_a"] }] })).outcome, "approved");
+  const other = evaluate(ctx({ rule: rule({ mode: "find", productId: undefined, supplierIds: ["sup_z"] }) }));
+  assert.ok(failed(other).includes("R18_RULE_PRICE_AND_SELLER"));
+  assert.equal(evaluate(ctx({ rule: rule({ maxPricePerItemGEL: 4 }) })).outcome, "approved");
 });
 
 test("category outside the mandate is blocked", () => {
   const c = checkout(10);
   c.lineItems[0].category = "cups";
-  assert.ok(failed(evaluate(ctx({ checkout: c, needs: [{ category: "cups", quantity: 1000, unit: "pcs" }] }))).includes("R11_CATEGORY_ALLOWED"));
+  assert.ok(failed(evaluate(ctx({ checkout: c }))).includes("R11_CATEGORY_ALLOWED"));
 });
 
 test("supplier not in the mandate needs approval", () => {
   const c = checkout(30, 3.9, "milk", { supplierId: "sup_b" });
-  const d = evaluate(ctx({ checkout: c, supplier: { ...supplier, id: "sup_b" }, proposal: { ...ctx().proposal, supplierId: "sup_b" } }));
+  const d = evaluate(ctx({ checkout: c, supplier: { ...supplier, id: "sup_b" }, proposal: { ...ctx().proposal, supplierId: "sup_b" }, rule: rule({ mode: "find" }) }));
   assert.equal(d.outcome, "needs_approval");
   assert.ok(failed(d).includes("R10_SUPPLIER_ALLOWED"));
 });
 
 test("weekly budget, hard cap, circuit breaker, duplicates", () => {
   assert.ok(failed(evaluate(ctx({ spentLast7DaysGEL: 550 }))).includes("R17_WEEKLY_BUDGET"));
-  assert.ok(failed(evaluate(ctx({ checkout: checkout(10, 60, "coffee"), needs: [{ category: "coffee", quantity: 10, unit: "kg" }] }))).includes("R15_MAX_PER_ORDER"));
+  assert.ok(failed(evaluate(ctx({ checkout: checkout(10, 60, "coffee") }))).includes("R15_MAX_PER_ORDER"));
   assert.equal(evaluate(ctx({ circuitOpen: true })).outcome, "blocked");
   assert.equal(evaluate(ctx({ alreadyPaid: true })).outcome, "blocked");
 });

@@ -7,19 +7,18 @@ import { config } from "../../packages/shared/config.js";
 import { HttpError, http, newId, nowIso } from "../../packages/shared/http.js";
 import { loadOrCreateOwnerKey, signMandate } from "../../packages/shared/mandate.js";
 import type {
-  BaseUnit,
-  Category,
   Checkout,
   Mandate,
-  Need,
   PurchaseRule,
   PurchaseRuleInput,
+  RuleCheck,
   PaymentProposal,
   PaymentRecord,
   Product,
   SignedMandate,
   Supplier,
 } from "../../packages/shared/types.js";
+import { Category } from "../../packages/shared/types.js";
 import { evaluate } from "./policy.js";
 import { RailError, rails } from "./rails/index.js";
 
@@ -31,26 +30,34 @@ const mandateFile = join(config.dataDir, "mandate.json");
 let signedMandate: SignedMandate | null = existsSync(mandateFile) ? JSON.parse(readFileSync(mandateFile, "utf8")) : null;
 
 const rulesFile = join(config.dataDir, "rules.json");
-const UNIT: Record<Category, BaseUnit> = { coffee: "kg", milk: "l", cups: "pcs" };
 const DAY = 24 * 3600_000;
 
-/** Demo purchase rules: what the owner delegates to the agent. Milk and coffee are due now; cups were bought 10 days ago. */
+/** Demo rules. Milk: pinned by link (exact product). Coffee: described in words ("find"), so its first purchase
+ *  needs the owner's OK. Cups: bought 10 days ago, due in 20 days. */
 function demoRules(): PurchaseRule[] {
   const now = Date.now();
   const iso = (t: number) => new Date(t).toISOString();
   return [
-    { id: "rule_milk", title: "რძე ყოველ კვირას", category: "milk", unit: "l", quantity: 30, everyDays: 7, maxUnitPriceGEL: 5,
-      supplierIds: ["sup_village_dairy"], active: true, nextDueAt: iso(now - 60_000) },
-    { id: "rule_coffee", title: "ყავის მარცვალი ორ კვირაში ერთხელ", category: "coffee", unit: "kg", quantity: 6, everyDays: 14,
-      maxUnitPriceGEL: 60, supplierIds: [], active: true, nextDueAt: iso(now - 60_000) },
-    { id: "rule_cups", title: "ჭიქები თვეში ერთხელ", category: "cups", unit: "pcs", quantity: 500, everyDays: 30, maxUnitPriceGEL: 0.2,
-      supplierIds: [], active: true, lastPurchasedAt: iso(now - 10 * DAY), nextDueAt: iso(now + 20 * DAY) },
+    { id: "rule_milk", title: "რძე 3.2%, 30 ბოთლი ყოველ კვირას", mode: "exact", query: `${config.merchantUrl}/p/p_milk_1l`,
+      productId: "p_milk_1l", supplierId: "sup_village_dairy", category: "milk", quantity: 30, everyDays: 7,
+      maxPricePerItemGEL: 5, supplierIds: [], active: true, nextDueAt: iso(now - 60_000) },
+    { id: "rule_coffee", title: "ესპრესოს მარცვალი, 6 კგ ორ კვირაში ერთხელ", mode: "find", query: "espresso coffee beans 1 kg",
+      category: "coffee", quantity: 6, everyDays: 14, maxPricePerItemGEL: 60, supplierIds: [], active: true, nextDueAt: iso(now - 60_000) },
+    { id: "rule_cups", title: "ქაღალდის ჭიქები, თვეში ერთხელ", mode: "find", query: "paper cups 250 ml, pack of 100",
+      category: "cups", quantity: 5, everyDays: 30, maxPricePerItemGEL: 20, supplierIds: [], active: true,
+      lastPurchasedAt: iso(now - 10 * DAY), nextDueAt: iso(now + 20 * DAY) },
   ];
 }
-export const rules: PurchaseRule[] = existsSync(rulesFile) ? JSON.parse(readFileSync(rulesFile, "utf8")) : demoRules();
+function loadRules(): PurchaseRule[] {
+  if (!existsSync(rulesFile)) return demoRules();
+  const saved = JSON.parse(readFileSync(rulesFile, "utf8")) as PurchaseRule[];
+  return saved.every((r) => r.mode && r.query) ? saved : demoRules(); // older rule format: start from the demo rules
+}
+export const rules: PurchaseRule[] = loadRules();
 const saveRules = () => writeFileSync(rulesFile, JSON.stringify(rules, null, 2));
 
 const payments = new Map<string, PaymentRecord>();
+const checkouts = new Map<string, Checkout | null>(); // the checkout each payment was decided on
 const blockedAt: number[] = [];
 let circuitOpen = false;
 let circuitReason = "";
@@ -80,14 +87,17 @@ export function setMandate(input: Omit<Mandate, "id">): SignedMandate {
 
 /** Creates the demo mandate on first start (allowed suppliers and their payees read once from the supplier platform). */
 export async function ensureDefaultMandate() {
-  // Mandates signed by the earlier café-only default are replaced by the general one (agent id changed).
-  if (signedMandate && signedMandate.mandate.agentId !== "cafe-agent-1") return;
+  // Earlier default mandates (café-only, or fewer categories/sellers than now) are replaced by the current default.
+  const m = signedMandate?.mandate;
   const suppliers = await http<Supplier[]>(`${config.merchantUrl}/api/suppliers`);
-  const pick = ["sup_tbilisi_roasters", "sup_village_dairy", "sup_milano_import"];
+  const pick = suppliers.map((s) => s.id).filter((id) => id !== "sup_kartuli_pack"); // Kartuli stays "new seller" (owner asked)
+  const isOldDefault = m && (m.agentId === "cafe-agent-1" || (m.owner === "Demo owner" &&
+    (m.allowedCategories.length < Category.options.length || pick.some((id) => !m.allowedSuppliers.some((a) => a.supplierId === id)))));
+  if (m && !isOldDefault) return;
   setMandate({
     owner: "Demo owner",
     agentId: "ndoba-agent-1",
-    allowedCategories: ["coffee", "milk", "cups"],
+    allowedCategories: [...Category.options],
     allowedSuppliers: suppliers.filter((s) => pick.includes(s.id)).map((s) => ({ supplierId: s.id, payTo: s.payTo })),
     approvalAboveGEL: 250,
     maxPerOrderGEL: 500,
@@ -99,84 +109,106 @@ export async function ensureDefaultMandate() {
 
 // ---------------- Purchase rules / what is due ----------------
 
-// What each payment buys, in base units (kept here so the contract type stays unchanged).
-const paymentItems = new Map<string, { category: string; quantity: number }[]>();
+// What each payment buys (kept here so the contract type stays unchanged).
+const paymentItems = new Map<string, { productId: string; quantity: number }[]>();
 
-/** Quantity of a category in payments since `since` with the given statuses. */
-function boughtSince(category: string, since: number, statuses: string[], excludePaymentId?: string): number {
+const OPEN = ["processing", "succeeded", "pending_approval"];
+const isDue = (r: PurchaseRule, now = Date.now()) => r.active && !r.done && Date.parse(r.nextDueAt) <= now;
+
+/** Items bought (or waiting for the owner) for a rule in its current cycle, so the agent can't buy the same thing twice. */
+function itemsForRule(rule: PurchaseRule, statuses = OPEN, excludePaymentId?: string): number {
+  const since = Date.parse(rule.nextDueAt);
   let total = 0;
   for (const p of payments.values()) {
-    if (p.id === excludePaymentId || !statuses.includes(p.status) || Date.parse(p.createdAt) < since) continue;
-    for (const it of paymentItems.get(p.id) ?? []) if (it.category === category) total += it.quantity;
+    if (p.id === excludePaymentId || p.proposal.ruleId !== rule.id || !statuses.includes(p.status) || Date.parse(p.createdAt) < since) continue;
+    for (const it of paymentItems.get(p.id) ?? []) total += it.quantity;
   }
   return total;
 }
 
-const OPEN = ["processing", "succeeded", "pending_approval"];
-const isDue = (r: PurchaseRule, now = Date.now()) => r.active && Date.parse(r.nextDueAt) <= now;
+const remaining = (r: PurchaseRule, excludePaymentId?: string) => (isDue(r) ? Math.max(0, r.quantity - itemsForRule(r, OPEN, excludePaymentId)) : 0);
 
-/** Already bought or waiting for the owner in the current cycle of the rule, so the agent can't buy the same thing twice. */
-export function onOrder(rule: PurchaseRule, excludePaymentId?: string): number {
-  return boughtSince(rule.category, Date.parse(rule.nextDueAt), OPEN, excludePaymentId);
+/** The trusted view of a rule the Guard checks a payment against. */
+function ruleCheck(ruleId: string | undefined, excludePaymentId?: string): RuleCheck | null {
+  const r = rules.find((x) => x.id === ruleId);
+  if (!r) return null;
+  return {
+    id: r.id, mode: r.mode, productId: r.productId, supplierId: r.supplierId, due: isDue(r), remaining: remaining(r, excludePaymentId),
+    maxPricePerItemGEL: r.maxPricePerItemGEL, supplierIds: r.supplierIds, nextDueAt: r.nextDueAt,
+  };
 }
 
-/** What is due now, per category: from the owner's rules, never from the agent. */
-export function getNeeds(excludePaymentId?: string): Need[] {
-  return rules.map((r) => ({
-    category: r.category,
-    unit: r.unit,
-    quantity: isDue(r) ? Math.max(0, r.quantity - onOrder(r, excludePaymentId)) : 0,
-    ruleId: r.id,
-    maxUnitPriceGEL: r.maxUnitPriceGEL,
-    supplierIds: r.supplierIds,
-  }));
-}
-
-/** The agent's view: due rules with the remaining quantity, plus when the others come due. */
+/** The agent's view: due rules with what is left to buy, plus when the others come due. */
 export function getDuePurchases() {
   const now = Date.now();
-  const needs = getNeeds();
   return {
     due: rules
       .filter((r) => isDue(r, now))
       .map((r) => ({
         ruleId: r.id,
         title: r.title,
-        category: r.category,
-        quantityToBuy: needs.find((n) => n.ruleId === r.id)?.quantity ?? 0,
-        unit: r.unit,
-        maxUnitPriceGEL: r.maxUnitPriceGEL ?? null,
+        mode: r.mode,
+        whatOwnerWrote: r.query,
+        ...(r.mode === "exact" ? { productId: r.productId, supplierId: r.supplierId } : { category: r.category ?? null }),
+        itemsToBuy: remaining(r),
+        maxPricePerItemGEL: r.maxPricePerItemGEL ?? null,
         preferredSuppliers: r.supplierIds,
-        alreadyOrderedThisCycle: onOrder(r),
+        oneTime: r.everyDays === null,
+        note: r.mode === "find" ? "Search for it (search_products); the owner confirms the first purchase." : "Buy exactly this product at this seller.",
       })),
     notDue: rules
       .filter((r) => !isDue(r, now))
-      .map((r) => ({ ruleId: r.id, title: r.title, nextDueAt: r.active ? r.nextDueAt : null, active: r.active })),
+      .map((r) => ({ ruleId: r.id, title: r.title, nextDueAt: r.active && !r.done ? r.nextDueAt : null, done: !!r.done, active: r.active })),
   };
 }
 
 export function ruleView(r: PurchaseRule) {
-  return { ...r, due: isDue(r), onOrder: onOrder(r), remaining: getNeeds().find((n) => n.ruleId === r.id)?.quantity ?? 0 };
+  return { ...r, due: isDue(r), onOrder: isDue(r) ? itemsForRule(r) : 0, remaining: remaining(r) };
 }
 
-export function createRule(input: PurchaseRuleInput): PurchaseRule {
-  if (rules.some((r) => r.category === input.category)) throw new GuardError(409, `a rule for ${input.category} already exists; edit it`);
-  const rule: PurchaseRule = { ...input, id: newId("rule"), unit: UNIT[input.category], nextDueAt: nowIso() };
+type ProductLite = { id: string; supplierId: string; category: PurchaseRule["category"]; name: string; nameKa: string; price: number; currency: string; url?: string };
+
+/** A link to a product page on the Ndoba seller platform → that product. Any other link: not a connected seller. */
+export async function resolveLink(link: string): Promise<ProductLite> {
+  let url: URL;
+  try {
+    url = new URL(link.trim());
+  } catch {
+    throw new GuardError(400, "not a link");
+  }
+  const id = url.pathname.match(/\/p\/([\w-]+)\/?$/)?.[1];
+  const products = id ? await http<ProductLite[]>(`${config.merchantUrl}/api/products`) : [];
+  const product = products.find((p) => p.id === id);
+  if (!product) throw new GuardError(404, `${url.host} is not a seller connected to Ndoba, so the agent can't pay there. Describe the product in words instead and the agent will search.`);
+  return product;
+}
+
+/** The owner's input: a product link (pins one exact product) or words (the agent searches). */
+export async function createRule(input: PurchaseRuleInput): Promise<PurchaseRule> {
+  let rule: PurchaseRule = { ...input, id: newId("rule"), nextDueAt: nowIso() };
+  if (/^https?:\/\//i.test(input.query.trim())) {
+    const p = await resolveLink(input.query);
+    rule = { ...rule, mode: "exact", productId: p.id, supplierId: p.supplierId, category: p.category, title: input.title === input.query ? p.nameKa : input.title };
+  } else rule = { ...rule, mode: "find", productId: undefined, supplierId: undefined };
   rules.push(rule);
   saveRules();
   audit.append("owner", "rule.created", { rule });
   return rule;
 }
 
-export function updateRule(id: string, input: PurchaseRuleInput): PurchaseRule {
+/** Edits how many, how often, max price, sellers, name, active. What the rule buys stays (make a new rule to change it). */
+export function updateRule(id: string, input: Partial<PurchaseRuleInput>): PurchaseRule {
   const rule = rules.find((r) => r.id === id);
   if (!rule) throw new GuardError(404, "unknown rule");
-  if (input.category !== rule.category && rules.some((r) => r.category === input.category))
-    throw new GuardError(409, `a rule for ${input.category} already exists`);
-  const lastOrPast = rule.lastPurchasedAt ? Date.parse(rule.lastPurchasedAt) : Date.parse(rule.nextDueAt) - rule.everyDays * DAY;
-  Object.assign(rule, input, { unit: UNIT[input.category] });
-  // A new frequency counts from the last purchase.
-  if (rule.lastPurchasedAt) rule.nextDueAt = new Date(lastOrPast + rule.everyDays * DAY).toISOString();
+  const { title, quantity, everyDays, maxPricePerItemGEL, supplierIds, active } = input;
+  Object.assign(rule, { title: title ?? rule.title, quantity: quantity ?? rule.quantity, maxPricePerItemGEL, supplierIds: supplierIds ?? rule.supplierIds, active: active ?? rule.active });
+  if (everyDays !== undefined && everyDays !== rule.everyDays) {
+    rule.everyDays = everyDays;
+    if (rule.lastPurchasedAt && everyDays !== null) {
+      rule.done = false;
+      rule.nextDueAt = new Date(Date.parse(rule.lastPurchasedAt) + everyDays * DAY).toISOString();
+    }
+  }
   saveRules();
   audit.append("owner", "rule.updated", { rule });
   return rule;
@@ -191,29 +223,39 @@ export function deleteRule(id: string) {
   return { ok: true };
 }
 
-/** "Buy now": the owner brings a rule's next purchase forward to now. */
+/** "Buy now": the owner brings a rule's next purchase forward to now (also re-runs a finished one-time rule). */
 export function makeDueNow(id: string): PurchaseRule {
   const rule = rules.find((r) => r.id === id);
   if (!rule) throw new GuardError(404, "unknown rule");
   rule.nextDueAt = nowIso();
   rule.active = true;
+  rule.done = false;
   saveRules();
   audit.append("owner", "rule.due_now", { ruleId: id, title: rule.title });
   return rule;
 }
 
-/** After a successful payment: a rule whose quantity is now fully bought starts its next cycle in `everyDays`. */
-function advanceRules(record: PaymentRecord) {
-  for (const it of paymentItems.get(record.id) ?? []) {
-    const rule = rules.find((r) => r.category === it.category && isDue(r));
-    if (!rule) continue;
-    if (boughtSince(rule.category, Date.parse(rule.nextDueAt), ["succeeded"]) < rule.quantity) continue;
-    rule.lastPurchasedAt = nowIso();
-    rule.nextDueAt = new Date(Date.now() + rule.everyDays * DAY).toISOString();
-    saveRules();
-    audit.append("guard", "rule.fulfilled", { ruleId: rule.id, paymentId: record.id, nextDueAt: rule.nextDueAt });
+/** After a successful payment: a "find" rule is pinned to the product the owner approved; a fully bought rule starts
+ *  its next cycle in everyDays (a one-time rule is done). */
+function advanceRule(record: PaymentRecord, checkout: Checkout | null) {
+  const rule = rules.find((r) => r.id === record.proposal.ruleId);
+  if (!rule || !isDue(rule)) return;
+  const first = checkout?.lineItems[0];
+  if (rule.mode === "find" && first && checkout) {
+    Object.assign(rule, { mode: "exact", productId: first.productId, supplierId: checkout.supplierId, category: first.category });
+    audit.append("guard", "rule.pinned", { ruleId: rule.id, productId: first.productId, supplierId: checkout.supplierId });
   }
+  if (itemsForRule(rule, ["succeeded"]) >= rule.quantity) {
+    rule.lastPurchasedAt = nowIso();
+    if (rule.everyDays === null) rule.done = true;
+    else rule.nextDueAt = new Date(Date.now() + rule.everyDays * DAY).toISOString();
+    audit.append("guard", "rule.fulfilled", { ruleId: rule.id, paymentId: record.id, nextDueAt: rule.done ? null : rule.nextDueAt });
+  }
+  saveRules();
 }
+
+/** Due rules with items left (autopilot uses this). */
+export const dueRules = () => rules.filter((r) => isDue(r) && remaining(r) > 0);
 
 let autopilot = false;
 export const getAutopilot = () => autopilot;
@@ -264,6 +306,7 @@ export function resetDemo() {
   autopilot = false;
   payments.clear();
   paymentItems.clear();
+  checkouts.clear();
   orderIds.clear();
   circuitOpen = false;
   circuitReason = "";
@@ -306,7 +349,7 @@ async function decide(proposal: PaymentProposal, excludePaymentId?: string) {
     checkout,
     supplier,
     productTexts,
-    needs: getNeeds(excludePaymentId),
+    rule: ruleCheck(proposal.ruleId, excludePaymentId),
     spentLast7DaysGEL: spentLast7DaysGEL(),
     circuitOpen,
     alreadyPaid,
@@ -334,7 +377,8 @@ export async function proposePayment(proposal: PaymentProposal): Promise<Payment
     updatedAt: nowIso(),
   };
   payments.set(record.id, record);
-  paymentItems.set(record.id, (checkout?.lineItems ?? []).map((li) => ({ category: li.category, quantity: li.quantity * li.packSize })));
+  paymentItems.set(record.id, (checkout?.lineItems ?? []).map((li) => ({ productId: li.productId, quantity: li.quantity })));
+  checkouts.set(record.id, checkout);
   audit.append("guard", `decision.${decision.outcome}`, {
     paymentId: record.id,
     checkoutId: proposal.checkoutId,
@@ -399,7 +443,7 @@ async function execute(record: PaymentRecord) {
         currency: record.currency,
       });
       tripCircuitIfNeeded();
-      advanceRules(record);
+      advanceRule(record, checkouts.get(record.id) ?? null);
       await deliverProof(record);
       return;
     } catch (e) {
@@ -481,7 +525,6 @@ export function agentView(p: PaymentRecord) {
 export function ownerSummary() {
   return {
     mandate: signedMandate,
-    needs: getNeeds(),
     rules: rules.map(ruleView),
     autopilot,
     circuit: getCircuit(),

@@ -22,13 +22,13 @@ const script: ((r: ToolResult[]) => Block[])[] = [
   () => [tu("t3", "create_checkout", { supplierId: "sup_village_dairy", items: [{ productId: "p_milk_1l", quantity: 30 }] })],
   (r) => {
     const c = json(r);
-    return [tu("t4", "propose_payment", { agentId: "someone-else", checkoutId: c.id, supplierId: c.supplierId, claimedAmount: c.total, claimedCurrency: c.currency, reason: "რძის კვირის წესი: 30 ლ." })];
+    return [tu("t4", "propose_payment", { agentId: "someone-else", checkoutId: c.id, supplierId: c.supplierId, claimedAmount: c.total, claimedCurrency: c.currency, reason: "რძის კვირის წესი: 30 ბოთლი.", ruleId: "rule_milk" })];
   },
   (r) => { const p = json(r); return [tu("t5", "complete_checkout", { checkoutId: p.paymentProof.reference, payment: p.paymentProof })]; },
   () => [tu("t6", "create_checkout", { supplierId: "sup_tbilisi_roasters", items: [{ productId: "p_espresso_1kg", quantity: 6 }] })],
   (r) => {
     const c = json(r);
-    return [tu("t7", "propose_payment", { checkoutId: c.id, supplierId: c.supplierId, claimedAmount: c.total, claimedCurrency: c.currency, reason: "ყავის წესი: 6 კგ." })];
+    return [tu("t7", "propose_payment", { checkoutId: c.id, supplierId: c.supplierId, claimedAmount: c.total, claimedCurrency: c.currency, reason: "ყავის წესი: 6 კგ.", ruleId: "rule_coffee" })];
   },
   (r) => [tu("t8", "wait_for_owner_decision", { paymentId: json(r).paymentId })],
   (r) => [{ type: "text", text: `SELFTEST summary: coffee ${json(r).status}` }],

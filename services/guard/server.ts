@@ -18,7 +18,8 @@ import {
   ensureDefaultMandate,
   getAutopilot,
   getMandate,
-  getNeeds,
+  dueRules,
+  resolveLink,
   getPayment,
   makeDueNow,
   ownerSummary,
@@ -57,7 +58,8 @@ app.post("/api/mandate", route((req) => setMandate(Mandate.omit({ id: true }).pa
 // Purchase rules: what the agent may buy repeatedly (what, how much, how often, max price, from whom).
 app.get("/api/rules", route(() => rules.map(ruleView)));
 app.post("/api/rules", route((req) => createRule(PurchaseRuleInput.parse(req.body))));
-app.put("/api/rules/:id", route((req) => updateRule(String(req.params.id), PurchaseRuleInput.parse(req.body))));
+app.put("/api/rules/:id", route((req) => updateRule(String(req.params.id), PurchaseRuleInput.partial().parse(req.body))));
+app.get("/api/resolve-link", route((req) => resolveLink(String(req.query.url ?? ""))));
 app.delete("/api/rules/:id", route((req) => deleteRule(String(req.params.id))));
 app.post("/api/rules/:id/due-now", route((req) => makeDueNow(String(req.params.id))));
 app.post("/api/autopilot", route((req) => setAutopilot(z.object({ on: z.boolean() }).parse(req.body).on)));
@@ -80,8 +82,7 @@ const DUE_PROMPT = "Buy what the purchase rules say is due now.";
 const started = new Set<string>();
 setInterval(() => {
   if (!getAutopilot() || agentStatus().running) return;
-  const due = getNeeds().filter((n) => n.quantity > 0 && n.ruleId);
-  const fresh = due.map((n) => `${n.ruleId}@${rules.find((r) => r.id === n.ruleId)?.nextDueAt}`).filter((k) => !started.has(k));
+  const fresh = dueRules().map((r) => `${r.id}@${r.nextDueAt}`).filter((k) => !started.has(k));
   if (!fresh.length) return;
   fresh.forEach((k) => started.add(k));
   try {

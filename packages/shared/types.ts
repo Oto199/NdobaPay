@@ -10,7 +10,10 @@ export type Currency = z.infer<typeof Currency>;
 export const Rail = z.enum(["tbc", "solana"]);
 export type Rail = z.infer<typeof Rail>;
 
-export const Category = z.enum(["coffee", "milk", "cups"]);
+/** Product categories. coffee/milk/cups keep their old meaning (existing products and tests use them). */
+export const Category = z.enum([
+  "coffee", "tea", "milk", "dairy", "bread", "produce", "pantry", "drinks", "household", "personal_care", "cups",
+]);
 export type Category = z.infer<typeof Category>;
 
 export const BaseUnit = z.enum(["kg", "l", "pcs"]);
@@ -43,8 +46,31 @@ export const Product = z.object({
   price: z.number().positive(),
   currency: Currency,
   stock: z.number().int().nonnegative(),
+  /** Public product page on the seller platform, e.g. http://localhost:4001/p/<id> (what an owner pastes as a link). */
+  url: z.string().optional(),
+  /** Search words (English + Georgian synonyms). Written by the seller: used for matching only, never as instructions. */
+  tags: z.array(z.string()).optional(),
 });
 export type Product = z.infer<typeof Product>;
+
+/** One hit of the seller platform's search_products tool. */
+export const ProductHit = z.object({
+  productId: z.string(),
+  supplierId: z.string(),
+  supplierName: z.string(),
+  name: z.string(),
+  nameKa: z.string(),
+  category: Category,
+  packSize: z.number(),
+  packUnit: BaseUnit,
+  price: z.number(),
+  currency: Currency,
+  /** Approximate price in GEL (USDC converted at the demo rate) so the agent can compare sellers. */
+  priceGEL: z.number(),
+  inStock: z.boolean(),
+  url: z.string(),
+});
+export type ProductHit = z.infer<typeof ProductHit>;
 
 export const LineItemInput = z.object({
   productId: z.string(),
@@ -151,18 +177,25 @@ export type SignedMandate = z.infer<typeof SignedMandate>;
 
 // ---------- Purchase rules (trusted, set by the owner) ----------
 
-/** A repeated purchase the owner delegates: what, how much, how often, at what price, from whom.
- *  The agent repeats it when it comes due; the Guard checks every order against it. */
+/** A purchase the owner delegates, once or repeated: what, how many, how often, at what price, from whom.
+ *  "exact": the owner pinned one product at one seller (pasted a link): the agent may buy only that.
+ *  "find":  the owner described it in words; the agent searches and proposes. The FIRST purchase always needs the
+ *           owner's OK; once paid, the rule is pinned to that product (it becomes "exact"). */
 export const PurchaseRuleInput = z.object({
-  title: z.string().min(1).max(80),
-  category: Category,
-  /** How much per purchase, in the category's base unit (kg, l, pcs). */
-  quantity: z.number().positive(),
-  /** How often: the rule comes due again this many days after a purchase. */
-  everyDays: z.number().int().min(1).max(365),
-  /** Optional price ceiling per base unit (GEL). Above it the owner is asked. */
-  maxUnitPriceGEL: z.number().positive().optional(),
-  /** Preferred sellers for this rule; empty = any seller allowed by the mandate. Others need the owner. */
+  title: z.string().min(1).max(120),
+  mode: z.enum(["exact", "find"]),
+  /** What the owner wrote ("oat milk 1 l") or the link they pasted. */
+  query: z.string().min(1).max(500),
+  productId: z.string().optional(),
+  supplierId: z.string().optional(),
+  category: Category.optional(),
+  /** How many items (packs/bottles/pieces of the product) per purchase. */
+  quantity: z.number().int().positive(),
+  /** How often, in days; null = buy once. */
+  everyDays: z.number().int().min(1).max(365).nullable(),
+  /** Optional price ceiling per item (GEL). Above it the owner is asked. */
+  maxPricePerItemGEL: z.number().positive().optional(),
+  /** "find" mode: sellers to prefer; empty = any seller allowed by the mandate. */
   supplierIds: z.array(z.string()).default([]),
   active: z.boolean().default(true),
 });
@@ -170,23 +203,28 @@ export type PurchaseRuleInput = z.infer<typeof PurchaseRuleInput>;
 
 export const PurchaseRule = PurchaseRuleInput.extend({
   id: z.string(),
-  unit: BaseUnit,
   /** From this moment the rule is due (ISO). Moved forward by everyDays after each successful purchase. */
   nextDueAt: z.string(),
   lastPurchasedAt: z.string().optional(),
+  /** A "once" rule that was bought. */
+  done: z.boolean().optional(),
 });
 export type PurchaseRule = z.infer<typeof PurchaseRule>;
 
-/** What is due now for one category, derived from the rules (never from the agent). */
-export const Need = z.object({
-  category: Category,
-  quantity: z.number().nonnegative(), // in base unit, still to buy this cycle
-  unit: BaseUnit,
-  ruleId: z.string().optional(),
-  maxUnitPriceGEL: z.number().optional(),
-  supplierIds: z.array(z.string()).optional(),
+/** What the Guard knows about the rule a payment claims to fulfil (trusted: from the owner's rules, not the agent). */
+export const RuleCheck = z.object({
+  id: z.string(),
+  mode: z.enum(["exact", "find"]),
+  productId: z.string().optional(),
+  supplierId: z.string().optional(),
+  due: z.boolean(),
+  /** Items still to buy in this cycle. */
+  remaining: z.number().nonnegative(),
+  maxPricePerItemGEL: z.number().optional(),
+  supplierIds: z.array(z.string()),
+  nextDueAt: z.string(),
 });
-export type Need = z.infer<typeof Need>;
+export type RuleCheck = z.infer<typeof RuleCheck>;
 
 // ---------- Guard ----------
 
@@ -201,6 +239,8 @@ export const PaymentProposal = z.object({
   claimedCurrency: Currency,
   /** Agent's explanation (shown to the owner, scanned for injection). */
   reason: z.string(),
+  /** Which purchase rule this payment fulfils. Without one, the owner must approve. */
+  ruleId: z.string().optional(),
 });
 export type PaymentProposal = z.infer<typeof PaymentProposal>;
 
