@@ -12,7 +12,8 @@
     "typecheck": "tsc",
     "agent": "tsx services/agent/agent.ts",
     "solana:setup": "node --env-file-if-exists=.env --import tsx scripts/solana-setup.ts",
-    "solana:pay-test": "node --env-file-if-exists=.env --import tsx scripts/solana-pay-test.ts"
+    "solana:pay-test": "node --env-file-if-exists=.env --import tsx scripts/solana-pay-test.ts",
+    "agent:selftest": "tsx scripts/agent-selftest.ts"
   },
   "license": "MIT",
   "dependencies": {

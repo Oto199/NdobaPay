@@ -95,6 +95,8 @@ The owner can approve `needs_approval` rules, never `blocked` ones (the Guard re
 ## Trade-offs
 - **Rule-based injection detection** is predictable but can miss novel phrasing. That's why it's layered with checks the attacker can't talk around: amount, payee, quantity-vs-need, limits.
 - **The Guard holds the payment credentials** (custodial). It's simpler and works for bank rails; an on-chain spending-limit program would remove that trust for the Solana rail (roadmap).
+- **The owner API has no login in the demo** (it runs on localhost; the phone page is on the same Wi-Fi). In production the
+  owner approves from an authenticated device (passkey), and the agent's activity feed would need the agent's own credential.
 - **A mock bank** lets us demo declines, timeouts and refunds deterministically; it's swapped for the TBC sandbox behind the same interface.
 
 ## Scaling

@@ -10,6 +10,9 @@ npm run agent                                 # terminal 2: "Check stock and res
 npm run agent -- "შეუკვეთე 10 ლიტრი შვრიის რძე"   # free-text trigger
 ```
 
+No key yet? `npm run agent:selftest` (services up) runs the agent against a **fake** model that replays a fixed
+conversation: it checks the plumbing (tool routing, Guard, owner-approval wait, feed) for free, not the real model's choices.
+
 ## Setup (`.env`, never committed)
 | Var | Default | |
 |---|---|---|
