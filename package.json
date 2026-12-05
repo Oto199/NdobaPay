@@ -9,10 +9,12 @@
     "dev:guard": "tsx services/guard/server.ts",
     "scenarios": "tsx scripts/scenarios.ts",
     "test": "node --import tsx --test tests/*.test.ts",
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "agent": "tsx services/agent/agent.ts"
   },
   "license": "MIT",
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "express": "^5.3.0",
     "zod": "^4.6.7"
