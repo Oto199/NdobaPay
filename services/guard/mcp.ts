@@ -4,7 +4,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { Currency } from "../../packages/shared/types.js";
-import { agentView, getMandate, getNeeds, getPayment, proposePayment } from "./service.js";
+import { agentView, getDuePurchases, getMandate, getPayment, proposePayment } from "./service.js";
 
 const ok = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
 const fail = (e: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify({ error: (e as Error).message }) }], isError: true });
@@ -13,12 +13,14 @@ export function buildGuardMcp(): McpServer {
   const server = new McpServer({ name: "ndoba-guard", version: "0.1.0" });
 
   server.registerTool(
-    "get_restock_needs",
+    "get_due_purchases",
     {
-      description: "What the café needs to restock, from the owner's inventory system (trusted). Quantities are in base units (kg, l, pcs).",
+      description:
+        "The owner's repeated-purchase rules that are due now (trusted): what to buy, how much is still to buy this cycle " +
+        "(base units kg, l, pcs), the price ceiling per unit, preferred sellers; plus when the other rules come due.",
       inputSchema: {},
     },
-    () => ok(getNeeds()),
+    () => ok(getDuePurchases()),
   );
 
   server.registerTool(

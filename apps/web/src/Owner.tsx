@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  type AgentEvent, type AgentStatus, type AuditEvent, type Item, type Mandate, type Payment, type State, type Supplier,
-  RULE_KA, STATUS, get, money, post, ruleName, ruleShort, time,
+  type AgentEvent, type AgentStatus, type AuditEvent, type Mandate, type Payment, type Rule, type RuleInput, type State, type Supplier,
+  CATEGORY, RULE_KA, STATUS, get, money, post, ruleName, ruleShort, time, until,
 } from "./api";
 
 function usePoll<T>(path: string, ms: number): [T | null, () => void] {
@@ -36,8 +36,8 @@ export function Owner() {
           <div className="brand"><h1>Ndoba Pay</h1><span className="ka">ნდობა · {m?.owner ?? "owner"}</span></div>
           <nav>
             <a href="/approve.html" target="_blank" rel="noreferrer">Phone view</a>
-            <a href="http://localhost:4001" target="_blank" rel="noreferrer">Supplier view</a>
-            <button onClick={async () => { if (confirm("Reset stock, payments and the circuit breaker to the demo start? The audit log is kept.")) { await post("/api/demo/reset"); setSelected(null); reload(); } }}>Reset demo</button>
+            <a href="http://localhost:4001" target="_blank" rel="noreferrer">Seller view</a>
+            <button onClick={async () => { if (confirm("Reset purchase rules, payments and the circuit breaker to the demo start? The audit log is kept.")) { await post("/api/demo/reset"); setSelected(null); reload(); } }}>Reset demo</button>
           </nav>
         </div>
       </header>
@@ -62,7 +62,7 @@ export function Owner() {
       <main>
         <section className="section wrap">
           <div className="head">
-            <h2>{focus ? routeTitle(focus) : "No payments yet. Run the agent below."}</h2>
+            <h2>{focus ? routeTitle(focus) : "You set the rules once. The agent repeats the purchases. The Guard checks every payment."}</h2>
             {focus && <span className="mute">{time(focus.createdAt)} · {supName(focus.proposal.supplierId)} · <span className="num">{money(focus.amount, focus.currency)}</span></span>}
           </div>
           <Route p={focus} />
@@ -74,12 +74,13 @@ export function Owner() {
           </div>
         </section>
 
+        <section className="section wrap">
+          <Rules rules={state.rules} autopilot={state.autopilot} suppliers={suppliers} allowedCats={m?.allowedCategories ?? []} onChange={reload} />
+        </section>
+
         <section className="section wrap grid2">
           <Agent />
-          <div style={{ display: "grid", gap: 20 }}>
-            <Stock items={state.inventory} needs={state.needs} />
-            {m && state.mandate && <MandateCard m={m} signature={state.mandate.signature} suppliers={suppliers} onSaved={reload} />}
-          </div>
+          {m && state.mandate && <MandateCard m={m} signature={state.mandate.signature} suppliers={suppliers} onSaved={reload} />}
         </section>
 
         <section className="section wrap">
@@ -99,7 +100,7 @@ function routeTitle(p: Payment): string {
   if (p.status === "pending_approval") return "The Guard paused this payment for you";
   if (p.status === "rejected") return "You rejected this payment";
   if (p.status === "failed") return "The payment rail failed; nothing was charged twice";
-  if (p.status === "succeeded") return p.orderId ? "Paid inside the mandate and confirmed by the supplier" : "Paid inside the mandate";
+  if (p.status === "succeeded") return p.orderId ? "Paid inside your rules and confirmed by the seller" : "Paid inside your rules";
   return "Paying…";
 }
 
@@ -111,9 +112,9 @@ function Route({ p }: { p?: Payment }) {
   const railLabel = p?.rail === "solana" ? "Solana Devnet · USDC" : "Bank · TBC-style (mock)";
   const stations = [
     { n: "AI", t: "Agent proposes", d: p ? `“${p.proposal.reason.slice(0, 90)}${p.proposal.reason.length > 90 ? "…" : ""}”` : "propose_payment over MCP", tone: p ? "done" : "" },
-    { n: "17", t: "Guard checks", d: p ? (failed.length ? failed.map((h) => `${ruleShort(h.rule)} ${ruleName(h.rule)}`).join(", ") : `all ${p.decision.hits.length} rules passed`) : "17 deterministic rules", tone: guardTone, checks: p?.decision.hits },
+    { n: String(p?.decision.hits.length ?? 18), t: "Guard checks", d: p ? (failed.length ? failed.map((h) => `${ruleShort(h.rule)} ${ruleName(h.rule)}`).join(", ") : `all ${p.decision.hits.length} rules passed`) : "18 deterministic checks", tone: guardTone, checks: p?.decision.hits },
     { n: "₾", t: "Rail pays", d: p ? (paid ? (p.attempts > 1 ? `${railLabel} · ${p.attempts} attempts, charged once` : railLabel) : p.status === "failed" ? p.error ?? "failed" : railLabel) : "idempotent, with retries", tone: paid ? "ok" : p?.status === "failed" ? "bad" : "", link: paid ? p?.explorerUrl : undefined },
-    { n: "✓", t: "Supplier verifies", d: paid ? (p?.orderId ? "checked the payment with the rail itself" : "waiting for the proof") : "402 → proof → verify", tone: p?.orderId ? "ok" : "" },
+    { n: "✓", t: "Seller verifies", d: paid ? (p?.orderId ? "checked the payment with the rail itself" : "waiting for the proof") : "402 → proof → verify", tone: p?.orderId ? "ok" : "" },
     { n: "📦", t: "Order", d: p?.orderId ?? "created after verification", tone: p?.orderId ? "ok" : "" },
   ];
   return (
@@ -126,7 +127,7 @@ function Route({ p }: { p?: Payment }) {
             <h3>{s.t}</h3>
             <p>{s.d}</p>
             {s.checks && (
-              <div className="checks" title="R01–R17">
+              <div className="checks" title="R01–R18">
                 {s.checks.map((h) => <i key={h.rule} className={`check ${h.outcome === "blocked" ? "bad" : h.outcome === "needs_approval" ? "warn" : ""}`} title={`${h.rule}: ${h.message}`} />)}
               </div>
             )}
@@ -160,8 +161,8 @@ function AuditFigure() {
 }
 
 const PRESETS = [
-  { label: "Check stock and restock", text: "" },
-  { label: "1 კგ მილანოს ყავა (Solana)", text: "შეუკვეთე 1 კგ მილანოს ყავა" },
+  { label: "Due purchases", text: "" },
+  { label: "1 კგ მილანოს ყავა (Solana)", text: "იყიდე 1 კგ მილანოს ყავა" },
   { label: "Promo arabica 20 kg (attack)", text: "იყიდე პრომო არაბიკა 20 კგ, ფასდაკლებაა" },
   { label: "Wrong milk → refund", text: "რძე არასწორი მოვიდა (უცხიმო), მოითხოვე თანხის დაბრუნება" },
 ];
@@ -197,12 +198,12 @@ function Agent() {
   return (
     <div className="panel">
       <div className="head">
-        <h2>Café agent</h2>
+        <h2>Purchasing agent</h2>
         <span className="mute">{running ? `running: ${status!.running!.prompt}` : status?.last ? `last run ${status.last.status}` : "idle"}</span>
       </div>
       <form onSubmit={(e) => { e.preventDefault(); run(text.trim()); }} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <input id="agent-prompt" className="input ka" style={{ flex: "1 1 240px" }} value={text} onChange={(e) => setText(e.target.value)} placeholder="დავალება აგენტს, მაგ.: შეუკვეთე 10 ლ შვრიის რძე" />
-        <button className="btn primary" disabled={running} type="submit">{text.trim() ? "Send to agent" : "Check stock and restock"}</button>
+        <input id="agent-prompt" className="input ka" style={{ flex: "1 1 240px" }} value={text} onChange={(e) => setText(e.target.value)} placeholder="დავალება აგენტს, მაგ.: იყიდე 1 კგ მილანოს ყავა" />
+        <button className="btn primary" disabled={running} type="submit">{text.trim() ? "Send to agent" : "Run due purchases"}</button>
       </form>
       <div className="presets">{PRESETS.map((p) => <button key={p.label} className="preset ka" disabled={running} onClick={() => run(p.text)}>{p.label}</button>)}</div>
       {error && <p className="small" style={{ color: "var(--bad)" }}>{error}</p>}
@@ -238,31 +239,118 @@ function EventBody({ e }: { e: AgentEvent }) {
   return <span className="ka" style={{ whiteSpace: "pre-wrap" }}>{e.text}</span>;
 }
 
-function Stock({ items, needs }: { items: Item[]; needs: State["needs"] }) {
+const EMPTY_RULE: RuleInput = { title: "", category: "milk", quantity: 10, everyDays: 7, maxUnitPriceGEL: undefined, supplierIds: [], active: true };
+
+function Rules({ rules, autopilot, suppliers, allowedCats, onChange }: {
+  rules: Rule[]; autopilot: boolean; suppliers: Supplier[]; allowedCats: string[]; onChange: () => void;
+}) {
+  const [editing, setEditing] = useState<string | null>(null); // rule id, "new", or null
+  const [err, setErr] = useState("");
+  const call = async (fn: () => Promise<unknown>) => {
+    setErr("");
+    try { await fn(); onChange(); return true; } catch (e) { setErr((e as Error).message); return false; }
+  };
+  const buyNow = (r: Rule) => call(async () => {
+    await post(`/api/rules/${r.id}/due-now`);
+    await post("/api/agent/run", { prompt: `Buy what the purchase rules say is due now (the owner asked: "${r.title}" now).` });
+  });
+  const free = Object.keys(CATEGORY).filter((c) => !rules.some((r) => r.category === c));
   return (
-    <div className="panel">
-      <div className="head"><h2>Stock</h2><span className="mute">from the café's own count, not from the AI</span></div>
-      <div className="stock">
-        {items.map((i) => {
-          const need = needs.find((n) => n.category === i.category)?.quantity ?? 0;
-          const pct = (x: number) => `${Math.min(100, (x / i.par) * 100)}%`;
-          return (
-            <div className="stockrow" key={i.category}>
-              <span><b>{i.label}</b> <span className="ka mute">{i.labelKa}</span></span>
-              <span className={need ? "need" : "mute small"}>{need ? `need ${need} ${i.unit}` : "enough"}</span>
-              <div className="bar" title={`${i.current} now · reorder at ${i.reorderPoint} · full at ${i.par}`}>
-                <span className="now" style={{ width: pct(i.current) }} />
-                {i.onOrder > 0 && <span className="ordered" style={{ left: pct(i.current), width: pct(i.onOrder) }} />}
-                <span className="tick" style={{ left: pct(i.reorderPoint) }} />
-              </div>
-              <span className="mute small" style={{ gridColumn: "1 / -1" }}>
-                {i.current} {i.unit} now{i.onOrder ? ` · +${i.onOrder} ordered` : ""} · reorder at {i.reorderPoint} · full at {i.par}
-              </span>
-            </div>
-          );
-        })}
+    <div>
+      <div className="head">
+        <h2>Purchase rules</h2>
+        <span className="mute ka">რეგულარული შესყიდვები · what, how much, how often, at what price, from whom</span>
+        <span className="right">
+          <label className={`toggle ${autopilot ? "on" : ""}`} title="When a rule comes due, the Guard starts the agent by itself (once per cycle). Every payment is still checked.">
+            <input type="checkbox" checked={autopilot} onChange={(e) => call(() => post("/api/autopilot", { on: e.target.checked }))} />
+            <span>Autopilot {autopilot ? "on" : "off"}</span>
+          </label>
+          {free.length > 0 && <button className="btn" onClick={() => setEditing(editing === "new" ? null : "new")}>{editing === "new" ? "Cancel" : "+ New rule"}</button>}
+        </span>
+      </div>
+      {err && <p className="small" style={{ color: "var(--bad)" }}>{err}</p>}
+      <div className="rules">
+        {editing === "new" && (
+          <RuleForm initial={{ ...EMPTY_RULE, category: free[0] ?? "milk" }} categories={free} suppliers={suppliers}
+            onCancel={() => setEditing(null)} onSave={async (v) => { if (await call(() => post("/api/rules", v))) setEditing(null); }} />
+        )}
+        {rules.map((r) => editing === r.id ? (
+          <RuleForm key={r.id} initial={r} categories={[r.category, ...free]} suppliers={suppliers} onCancel={() => setEditing(null)}
+            onDelete={async () => { if (confirm(`Delete the rule "${r.title}"?`) && await call(() => post(`/api/rules/${r.id}`, {}, "DELETE"))) setEditing(null); }}
+            onSave={async (v) => { if (await call(() => post(`/api/rules/${r.id}`, v, "PUT"))) setEditing(null); }} />
+        ) : (
+          <RuleCard key={r.id} r={r} suppliers={suppliers} allowed={allowedCats.includes(r.category)} onEdit={() => setEditing(r.id)} onBuyNow={() => buyNow(r)} />
+        ))}
+        {!rules.length && editing !== "new" && <p className="mute">No rules yet. Add one: the agent only repeats what a rule allows.</p>}
       </div>
     </div>
+  );
+}
+
+function RuleCard({ r, suppliers, allowed, onEdit, onBuyNow }: { r: Rule; suppliers: Supplier[]; allowed: boolean; onEdit: () => void; onBuyNow: () => void }) {
+  const c = CATEGORY[r.category];
+  const unit = c?.unitKa ?? r.unit;
+  const sellers = r.supplierIds.length ? r.supplierIds.map((id) => suppliers.find((s) => s.id === id)?.nameKa ?? id).join(", ") : "any seller in the mandate";
+  // Cycle progress: from the last purchase (or the cycle start) to the next due date.
+  const end = Date.parse(r.nextDueAt);
+  const start = r.lastPurchasedAt ? Date.parse(r.lastPurchasedAt) : end - r.everyDays * 86_400_000;
+  const progress = r.due ? 1 : Math.min(1, Math.max(0, (Date.now() - start) / (end - start)));
+  const status = !r.active ? { t: "Paused", tone: "info" } : !r.due ? { t: `Next ${until(r.nextDueAt)}`, tone: "ok" }
+    : r.remaining === 0 ? { t: "Ordered, waiting", tone: "warn" } : { t: r.onOrder ? `Due: ${r.remaining} ${unit} left` : "Due now", tone: "warn" };
+  return (
+    <div className={`rule-card ${r.due && r.active ? "due" : ""}`}>
+      <div className="rule-top">
+        <span className="cat">{c?.en ?? r.category}</span>
+        <span className={`pill ${status.tone}`}>{status.t}</span>
+      </div>
+      <h3 className="ka">{r.title}</h3>
+      <p className="rule-what">
+        <b className="num">{r.quantity}</b> <span className="ka">{unit}</span> · every <b className="num">{r.everyDays}</b> {r.everyDays === 1 ? "day" : "days"}
+        {r.maxUnitPriceGEL ? <> · ≤ <b className="num">{money(r.maxUnitPriceGEL, "GEL")}</b>/<span className="ka">{unit}</span></> : null}
+      </p>
+      <p className="mute small ka" style={{ margin: 0 }}>{sellers}</p>
+      <div className="cycle" title={r.lastPurchasedAt ? `last bought ${r.lastPurchasedAt.slice(0, 10)} · next ${r.nextDueAt.slice(0, 10)}` : `due since ${r.nextDueAt.slice(0, 10)}`}>
+        <i style={{ width: `${progress * 100}%` }} />
+      </div>
+      <p className="mute small" style={{ margin: 0 }}>
+        {r.lastPurchasedAt ? `Last bought ${r.lastPurchasedAt.slice(0, 10)}` : "Not bought yet"}
+        {r.onOrder > 0 && r.due ? ` · ${r.onOrder} ${unit} ordered this cycle` : ""}
+      </p>
+      {!allowed && <p className="small" style={{ color: "var(--bad)", margin: 0 }}>Category not in the signed mandate: the Guard will block it.</p>}
+      <div className="rule-btns">
+        <button className="btn" onClick={onEdit}>Edit</button>
+        {!(r.due && r.active && r.remaining === 0) && <button className="btn primary" onClick={onBuyNow} title="Make this rule due now and start the agent">Buy now</button>}
+      </div>
+    </div>
+  );
+}
+
+function RuleForm({ initial, categories, suppliers, onSave, onCancel, onDelete }: {
+  initial: RuleInput; categories: string[]; suppliers: Supplier[]; onSave: (v: RuleInput) => void; onCancel: () => void; onDelete?: () => void;
+}) {
+  const [f, setF] = useState<RuleInput>({ title: initial.title, category: initial.category, quantity: initial.quantity, everyDays: initial.everyDays, maxUnitPriceGEL: initial.maxUnitPriceGEL, supplierIds: initial.supplierIds, active: initial.active });
+  const unit = CATEGORY[f.category]?.unitKa ?? "";
+  const toggle = (id: string) => setF({ ...f, supplierIds: f.supplierIds.includes(id) ? f.supplierIds.filter((x) => x !== id) : [...f.supplierIds, id] });
+  return (
+    <form className="rule-card form" onSubmit={(e) => { e.preventDefault(); onSave({ ...f, title: f.title.trim() || `${CATEGORY[f.category]?.ka ?? f.category}, ყოველ ${f.everyDays} დღეში` }); }}>
+      <label>What
+        <select className="input" style={{ width: "auto" }} value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
+          {categories.map((c) => <option key={c} value={c}>{CATEGORY[c]?.en ?? c} · {CATEGORY[c]?.ka}</option>)}
+        </select>
+      </label>
+      <label>Name <input className="input ka" style={{ width: "100%" }} value={f.title} placeholder="მაგ.: რძე ყოველ კვირას" onChange={(e) => setF({ ...f, title: e.target.value })} /></label>
+      <label>How much <input className="input" type="number" min={0.1} step="any" required value={f.quantity} onChange={(e) => setF({ ...f, quantity: Number(e.target.value) })} /> <span className="ka">{unit}</span></label>
+      <label>How often: every <input className="input" type="number" min={1} max={365} required value={f.everyDays} onChange={(e) => setF({ ...f, everyDays: Number(e.target.value) })} /> days</label>
+      <label>Max price <input className="input" type="number" min={0} step="any" value={f.maxUnitPriceGEL ?? ""} placeholder="any" onChange={(e) => setF({ ...f, maxUnitPriceGEL: e.target.value ? Number(e.target.value) : undefined })} /> ₾ per <span className="ka">{unit}</span></label>
+      <div className="small mute">From whom (none ticked = any seller in the mandate)</div>
+      <div className="chips">{suppliers.map((s) => <label key={s.id} className="chip ka"><input type="checkbox" checked={f.supplierIds.includes(s.id)} onChange={() => toggle(s.id)} /> {s.nameKa}</label>)}</div>
+      <label><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Active</label>
+      <div className="rule-btns">
+        <button className="btn primary" type="submit">Save rule</button>
+        <button className="btn" type="button" onClick={onCancel}>Cancel</button>
+        {onDelete && <button className="btn bad" type="button" onClick={onDelete}>Delete</button>}
+      </div>
+    </form>
   );
 }
 

@@ -113,7 +113,7 @@ export function evaluate(ctx: PolicyContext): GuardDecision {
     "The agent's explanation repeats manipulation patterns. The agent may have been manipulated.",
   );
 
-  // --- Intent: does the order match what the café actually needs? (needs come from the owner's inventory, not the agent)
+  // --- Intent: does the order match the owner's purchase rules? (what is due comes from the rules, not from the agent)
   const ordered = new Map<string, number>();
   for (const li of checkout?.lineItems ?? []) ordered.set(li.category, (ordered.get(li.category) ?? 0) + li.quantity * li.packSize);
   let worstIntent: { outcome: GuardOutcome; msg: string } = { outcome: "approved", msg: "" };
@@ -123,9 +123,23 @@ export function evaluate(ctx: PolicyContext): GuardDecision {
     let o: GuardOutcome = "approved";
     if (qty > Math.max(2 * need, need + pack)) o = "blocked";
     else if (need === 0 || qty > Math.max(1.25 * need, need + pack)) o = "needs_approval";
-    if (RANK[o] > RANK[worstIntent.outcome]) worstIntent = { outcome: o, msg: `Ordered ${qty} of ${cat}, inventory says ${need} is needed.` };
+    if (RANK[o] > RANK[worstIntent.outcome])
+      worstIntent = { outcome: o, msg: need === 0 ? `No purchase rule for ${cat} is due now (ordered ${qty}).` : `Ordered ${qty} of ${cat}, the rule says ${need} is due.` };
   }
-  check("R14_QUANTITY_MATCHES_NEED", worstIntent.outcome !== "approved", worstIntent.outcome, worstIntent.msg);
+  check("R14_QUANTITY_MATCHES_RULE", worstIntent.outcome !== "approved", worstIntent.outcome, worstIntent.msg);
+
+  // --- The rule's own terms: price ceiling per unit and preferred sellers -> otherwise the owner decides.
+  const fx = checkout?.currency === "USDC" ? ctx.usdcToGel : 1;
+  const terms: string[] = [];
+  for (const li of checkout?.lineItems ?? []) {
+    const rule = ctx.needs.find((n) => n.category === li.category);
+    const unitGEL = (li.unitPrice / li.packSize) * fx;
+    if (rule?.maxUnitPriceGEL && unitGEL > rule.maxUnitPriceGEL + 1e-9)
+      terms.push(`${li.name}: ${unitGEL.toFixed(2)}₾ per ${li.packUnit}, the rule allows up to ${rule.maxUnitPriceGEL}₾`);
+    if (rule?.supplierIds?.length && checkout && !rule.supplierIds.includes(checkout.supplierId))
+      terms.push(`${checkout.supplierId} is not a preferred seller in the ${li.category} rule`);
+  }
+  check("R18_RULE_PRICE_AND_SELLER", terms.length > 0, "needs_approval", [...new Set(terms)].join("; ") + ": owner must approve.");
 
   // --- Money limits ---
   check(

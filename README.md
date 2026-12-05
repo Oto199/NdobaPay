@@ -7,29 +7,35 @@ GAIA National AI Hackathon 2026 · Team **7DEX** · Directions **01 Mandates & H
 ---
 
 ## The problem
-A Tbilisi café owner spends hours every week ordering the same supplies (coffee, milk, cups) on supplier websites.
-AI agents could do it, but:
+People and small businesses buy the same things again and again: milk every week, coffee every two weeks, cups every
+month. Each time someone has to open a seller's website, pick the same items and pay. An AI agent could repeat these
+purchases, but:
 1. **Georgian sellers aren't agent-ready.** Websites are built for humans, and global agent-payment standards (AP2, UCP, ACP) run on Stripe/Visa, not on Georgian bank rails.
 2. **Nobody should trust an AI with money.** Agents make mistakes and can be manipulated, e.g. by instructions hidden in a product description.
 
 _TODO (team): 1–2 real facts about Georgian small-business purchasing / e-commerce._
 
 ## The solution
-- The owner **signs a mandate once**: what may be bought, from whom, how much.
-- Suppliers get an **agent-ready MCP checkout** (UCP-style): catalog → checkout → "402 Payment Required" → pay → order.
-- The café's **AI agent** restocks by itself **inside the mandate**.
-- An independent **Guard** checks every payment *before* it happens (17 deterministic rules). **The AI only proposes; the Guard decides; the AI never holds money or keys.**
-- Unusual cases (over threshold, over budget, new supplier) → the **owner approves**. Manipulation → **blocked**.
+- The owner sets **purchase rules** once: **what**, **how much**, **how often**, **at what price** (max per unit) and
+  **from whom**, e.g. "30 l milk every 7 days, max 5 ₾/l, from Village Dairy". Above them sits a **signed mandate**
+  (AP2-style): allowed sellers and their payees, per-order cap, approval threshold, weekly budget.
+- When a rule comes due, the **AI agent** repeats the purchase: it compares sellers, checks out, and explains its choice.
+  With **autopilot** on, the Guard starts the agent by itself; the owner can also press **Buy now** or give a free-text task.
+- Sellers get an **agent-ready MCP checkout** (UCP-style): catalog → checkout → "402 Payment Required" → pay → order.
+- An independent **Guard** checks every payment *before* it happens (18 deterministic checks), including that the order
+  matches a due rule (no double buying, no extras). **The AI only proposes; the Guard decides; the AI never holds money or keys.** **The AI only proposes; the Guard decides; the AI never holds money or keys.**
+- Unusual cases (over threshold, over budget, above the rule's price, a seller outside the rule, a purchase no rule
+  covers) → the **owner approves**. Manipulation → **blocked**.
 - Payments go through a **Georgian bank rail** (TBC-style; mock for now) or **USDC on Solana Devnet** (foreign supplier). Refunds, failures, retries, callbacks and a **hash-chained audit log** are included.
 
 ## Architecture
 ```
- OWNER ── signs mandate (ed25519, AP2-style) ──┐                 dashboard :4002 (approve / audit)
+ OWNER ── purchase rules + signed mandate (ed25519, AP2-style) ──┐   dashboard :4002 (rules / approve / audit)
                                                ▼
- CAFÉ AI AGENT (LLM, tool calling)      ┌──────────────── GUARD :4002 ────────────────┐
-   │  MCP ──────────────────────────────▶ get_restock_needs · get_mandate ·           │
+ AI PURCHASING AGENT (LLM, tool calling) ┌──────────────── GUARD :4002 ────────────────┐
+   │  MCP ──────────────────────────────▶ get_due_purchases · get_mandate ·           │
    │                                    │ propose_payment · get_payment_status         │
-   │                                    │ policy engine (17 rules) · approvals ·       │
+   │                                    │ policy engine (18 checks) · approvals ·      │
    │                                    │ circuit breaker · audit log (hash chain)     │
    │                                    │ ONLY holder of payment credentials ──────────┼──▶ RAILS
    │                                    └──────────────────────────────────────────────┘    ├ bank (TBC-style, MOCK :4003)
@@ -39,12 +45,12 @@ _TODO (team): 1–2 real facts about Georgian small-business purchasing / e-comm
    list_suppliers · get_products · create_checkout ·                                              │
    complete_checkout (402 → verify payment WITH THE RAIL → order) · get_order_status · request_refund ◀┘
 ```
-Components are separate processes. The Guard never trusts the agent's numbers: it re-reads the checkout from the supplier, the needs from the owner's inventory, and the payee from the signed mandate.
+Components are separate processes. The Guard never trusts the agent's numbers: it re-reads the checkout from the seller, what is due from the owner's purchase rules, and the payee from the signed mandate.
 
 ### Payment flow (x402-style, two phases)
 1. Agent `create_checkout` → the supplier returns `paymentRequirements` (amount, rail, payTo, reference).
 2. Agent `complete_checkout` without payment → **402 Payment Required**.
-3. Agent `propose_payment` → Guard checks 17 rules → **approved** (pays) / **needs_approval** (owner) / **blocked**.
+3. Agent `propose_payment` → Guard runs 18 checks → **approved** (pays) / **needs_approval** (owner) / **blocked**.
 4. Guard pays via the rail (idempotency key, retries) → returns `paymentProof`.
 5. Agent `complete_checkout` with the proof → the supplier **verifies with the rail itself** → order.
 
@@ -75,9 +81,10 @@ Components are separate processes. The Guard never trusts the agent's numbers: i
 | R09 **payee matches the signed mandate** (anti payee-swap) · R11 category allowed | blocked |
 | R10 supplier not in the mandate | needs approval |
 | R12 **prompt injection in supplier text** · R13 manipulation patterns in the agent's reason | blocked |
-| R14 quantity vs **need from the owner's inventory** (>2× blocked, >1.25× approval) | blocked / approval |
+| R14 quantity vs **what the due purchase rule allows** (>2× blocked, >1.25× or nothing due: approval). After a purchase the rule is not due again for `everyDays`, so the same thing can't be bought twice | blocked / approval |
 | R15 hard cap per order | blocked |
 | R16 approval threshold · R17 weekly budget | needs approval |
+| R18 the rule's own terms: unit price above the rule's maximum, or a seller outside the rule's list | needs approval |
 
 The owner can approve `needs_approval` rules, never `blocked` ones (the Guard re-checks on approval).
 
@@ -96,13 +103,14 @@ The owner can approve `needs_approval` rules, never `blocked` ones (the Guard re
 ## Real vs mock
 | Real | Mock / simulated |
 |---|---|
-| MCP servers, UCP-style checkout, 402 flow | Suppliers, products, café inventory (demo data) |
+| MCP servers, UCP-style checkout, 402 flow | Sellers, products, the demo purchase rules (milk, coffee, cups) |
 | Guard policy engine, ed25519 mandates, audit hash chain | **Bank rail = MOCK "TBC-style" bank** (`services/bank-mock`), until TBC sandbox access |
 | **Solana Devnet USDC payments**: Guard pays with a memo (checkout id), the supplier verifies on-chain (mint, recipient, amount, memo, no reuse) and refunds from its own wallet | Owner's signing key lives on the demo server (production: owner's device/passkey) |
 | AI agent with LLM tool calling (`services/agent`, Claude or Gemini) | Delivery events (`/api/orders/:id/deliver`) |
 
 ## Trade-offs
-- **Rule-based injection detection** is predictable but can miss novel phrasing. That's why it's layered with checks the attacker can't talk around: amount, payee, quantity-vs-need, limits.
+- **Rule-based injection detection** is predictable but can miss novel phrasing. That's why it's layered with checks the attacker can't talk around: amount, payee, quantity vs the rule, limits.
+- **Rules are per category** (one milk rule, one coffee rule…), so the Guard can match an order to exactly one rule. Product-level rules are the next step.
 - **The Guard holds the payment credentials** (custodial). It's simpler and works for bank rails; an on-chain spending-limit program would remove that trust for the Solana rail (roadmap).
 - **The owner API has no login in the demo** (it runs on localhost; the phone page is on the same Wi-Fi). In production the
   owner approves from an authenticated device (passkey), and the agent's activity feed would need the agent's own credential.
@@ -115,16 +123,16 @@ Services are stateless apart from their stores (swap in-memory maps for Postgres
 ```bash
 npm install
 npm run dev          # bank-mock :4003, suppliers :4001 (MCP /mcp), guard + dashboard :4002 (MCP /mcp)
-npm run scenarios    # end-to-end test harness: 402, auto-pay, approval, injection, timeout+retry, new supplier, refund, audit
+npm run scenarios    # end-to-end test harness: 402, due rule auto-pay, approval, no double buying, injection, price above the rule, timeout+retry, new supplier, refund, audit
 npm test             # policy-engine unit tests
 npm run agent        # the AI agent (needs LLM_API_KEY in .env, see services/agent/README.md)
-npm run agent -- "შეუკვეთე 10 ლიტრი შვრიის რძე"
+npm run agent -- "იყიდე 1 კგ მილანოს ყავა"
 ```
-Open the owner dashboard at http://localhost:4002 and the supplier view at http://localhost:4001.
+Open the owner dashboard at http://localhost:4002 and the seller view at http://localhost:4001.
 
-The dashboard can **run the agent** (button or free-text order) and shows its steps live (what it reads, what it
+The dashboard shows the **purchase rules** (add, edit, Buy now, autopilot), can **run the agent** (due purchases or a free-text task) and shows its steps live (what it reads, what it
 proposes, what the Guard answers). `http://localhost:4002/approve.html` is the **phone approval page** for the owner.
-Guard rules are explained in Georgian. "Reset demo" restores inventory and payments (the audit log is append-only and kept).
+Guard rules are explained in Georgian. "Reset demo" restores the demo rules and payments (the audit log is append-only and kept).
 
 `scripts/scenarios.ts` is a **test harness** with fixed inputs. The product's agent is an LLM that makes these decisions dynamically (`services/agent`).
 

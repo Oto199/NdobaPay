@@ -1,7 +1,7 @@
 # Work split: two Claude accounts (+ humans)
 
 The foundation is done and tested: shared contract, mock suppliers with MCP checkout, the Guard
-(17 policy rules), the mock bank, the owner dashboard, the audit log, and an end-to-end test (8/8).
+(policy rules, now 18 checks), the mock bank, the owner dashboard, the audit log, and an end-to-end test (8/8).
 Now two workstreams run **in parallel**, each in its own folders, so you don't get merge conflicts.
 
 ```
@@ -19,6 +19,16 @@ Now two workstreams run **in parallel**, each in its own folders, so you don't g
 `main` has everything merged: agent (Claude/Gemini/DeepSeek), Guard, Solana Devnet rail (pay, on-chain verify, refund),
 late-approval fix, and the **new React owner app** (`apps/web`, served by the Guard on :4002; phone page `/approve.html`).
 After pulling: `npm install` (new packages: react, vite, fonts), then `npm run dev` (it builds the web app first).
+
+**Purchase rules (back to the original idea).** The product is not café stock: the owner sets **purchase rules** (what,
+how much, how often, max price per unit, from whom) and the agent repeats them when they come due. Café stock/inventory is
+gone. What changed:
+- Guard: rules in `data/rules.json` (demo: milk 30 l/7 days, coffee 6 kg/14 days, cups 500/30 days), owner API
+  `/api/rules` (+ `/:id/due-now` = "Buy now"), optional **autopilot** (the Guard starts the agent when a rule comes due).
+- Agent tool `get_restock_needs` → **`get_due_purchases`**; agent id `cafe-agent-1` → **`ndoba-agent-1`** (an old default
+  café mandate is re-signed automatically on start; a mandate you edited by hand: `rm -f data/mandate.json`).
+- Policy: R14 is now `R14_QUANTITY_MATCHES_RULE`; new **R18** (price above the rule's max / seller outside the rule → owner).
+- UI: "Stock" panel replaced by **Purchase rules** (cards, edit, Buy now, autopilot). Scenarios 11/11 without Solana keys.
 
 ### Claude A: next tasks (don't edit `apps/web/*`, `services/agent/*`, `services/guard/*` except `rails/`)
 | # | Task | Done when |

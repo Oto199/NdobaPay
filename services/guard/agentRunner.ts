@@ -41,7 +41,7 @@ const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 export function startAgentRun(prompt?: string): Run {
   if (current) throw new GuardError(409, `agent is already running (${current.run.runId})`);
   const text = (prompt ?? "").trim().slice(0, 500);
-  const run: Run = { runId: newId("run"), prompt: text || "Check stock and restock what is needed.", status: "running", startedAt: nowIso() };
+  const run: Run = { runId: newId("run"), prompt: text || "Buy what the purchase rules say is due now.", status: "running", startedAt: nowIso() };
   const child = spawn(process.execPath, ["--import", "tsx", agentScript, ...(text ? [text] : [])], {
     cwd: repoRoot,
     env: { ...process.env, AGENT_RUN_ID: run.runId },

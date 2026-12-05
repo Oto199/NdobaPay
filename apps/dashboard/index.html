@@ -35,7 +35,7 @@
   <span style="margin-left:auto"><a href="/approve.html" style="color:#9ecbff">📱 phone view</a> <button onclick="resetDemo()">Reset demo</button></span></header>
 <div id="approvalBanner" style="display:none;background:#9a6700;color:#fff;padding:10px 24px;font-weight:600"></div>
 <main>
-  <section><h2>Restock needs · მარაგი</h2><table id="needs"></table></section>
+  <section><h2>Purchase rules · რეგულარული შესყიდვები</h2><table id="needs"></table></section>
   <section><h2>Mandate (signed) · მანდატი <button onclick="toggleEdit()" style="float:right">✎ Edit · შეცვლა</button></h2><div id="mandate"></div>
     <form id="mandateForm" style="display:none" onsubmit="saveMandate(event)">
       <hr><div class="mute">The Guard re-signs the mandate with the owner's ed25519 key. The agent can't change it.</div>
@@ -48,7 +48,7 @@
     </form></section>
   <section class="wide"><h2>AI agent · აგენტი <span id="agentStatus" class="mute"></span></h2>
     <div class="agent-bar">
-      <button class="primary" id="runDefault" onclick="runAgent()">▶ Check stock &amp; restock · შეამოწმე მარაგი</button>
+      <button class="primary" id="runDefault" onclick="runAgent()">▶ Run due purchases · შეასრულე დროული შესყიდვები</button>
       <input id="agentPrompt" placeholder="ან დაწერე დავალება, მაგ.: შეუკვეთე 10 ლიტრი შვრიის რძე" onkeydown="if(event.key==='Enter')runAgent(this.value)">
       <button onclick="runAgent($('agentPrompt').value)">Send · გაგზავნა</button>
     </div>
@@ -99,7 +99,7 @@ async function saveMandate(ev) {
   load();
 }
 async function resetDemo() {
-  if (!confirm("Reset inventory, payments and circuit breaker to the demo start? (audit log is kept)")) return;
+  if (!confirm("Reset purchase rules, payments and circuit breaker to the demo start? (audit log is kept)")) return;
   await fetch("/api/demo/reset", { method: "POST" }); load();
 }
 async function resetCircuit() { await fetch("/api/circuit/reset", { method: "POST" }); load(); }
@@ -109,11 +109,10 @@ async function load() {
   $("circuit").innerHTML = s.circuit.open
     ? `<span class="circuit-open">⛔ Spending frozen: ${esc(s.circuit.reason)}</span> <button onclick="resetCircuit()">Reset</button>`
     : `<span class="mute">spent this week: ${s.spentLast7DaysGEL}₾</span>`;
-  $("needs").innerHTML = "<tr><th>Item</th><th>Now</th><th>Ordered</th><th>Reorder at</th><th>Need</th></tr>" +
-    s.inventory.map((i) => {
-      const n = s.needs.find((x) => x.category === i.category);
-      return `<tr><td>${esc(i.label)} · ${esc(i.labelKa)}</td><td>${i.current} ${i.unit}</td><td>${i.onOrder ? `+${i.onOrder}` : "–"}</td><td>${i.reorderPoint}</td><td><b>${n.quantity}</b> ${i.unit}</td></tr>`;
-    }).join("");
+  $("needs").innerHTML = "<tr><th>Rule</th><th>How much</th><th>How often</th><th>Max price</th><th>Status</th></tr>" +
+    s.rules.map((r) =>
+      `<tr><td>${esc(r.title)}</td><td>${r.quantity} ${r.unit}</td><td>every ${r.everyDays} days</td><td>${r.maxUnitPriceGEL ? `≤ ${r.maxUnitPriceGEL}₾/${r.unit}` : "–"}</td>` +
+      `<td>${r.due ? `<b>due: ${r.remaining} ${r.unit} left</b>` : `next ${esc(r.nextDueAt.slice(0, 10))}`}</td></tr>`).join("");
   const m = s.mandate?.mandate;
   lastMandate = m;
   const waiting = s.payments.filter((p) => p.status === "pending_approval");

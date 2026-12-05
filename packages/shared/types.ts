@@ -149,25 +149,42 @@ export const SignedMandate = z.object({
 });
 export type SignedMandate = z.infer<typeof SignedMandate>;
 
-// ---------- Café inventory (trusted, owner's system) ----------
+// ---------- Purchase rules (trusted, set by the owner) ----------
 
-export const InventoryItem = z.object({
+/** A repeated purchase the owner delegates: what, how much, how often, at what price, from whom.
+ *  The agent repeats it when it comes due; the Guard checks every order against it. */
+export const PurchaseRuleInput = z.object({
+  title: z.string().min(1).max(80),
   category: Category,
-  label: z.string(),
-  labelKa: z.string(),
-  unit: BaseUnit,
-  current: z.number().nonnegative(),
-  /** Reorder when current <= reorderPoint. */
-  reorderPoint: z.number().nonnegative(),
-  /** Target level after restocking. */
-  par: z.number().positive(),
+  /** How much per purchase, in the category's base unit (kg, l, pcs). */
+  quantity: z.number().positive(),
+  /** How often: the rule comes due again this many days after a purchase. */
+  everyDays: z.number().int().min(1).max(365),
+  /** Optional price ceiling per base unit (GEL). Above it the owner is asked. */
+  maxUnitPriceGEL: z.number().positive().optional(),
+  /** Preferred sellers for this rule; empty = any seller allowed by the mandate. Others need the owner. */
+  supplierIds: z.array(z.string()).default([]),
+  active: z.boolean().default(true),
 });
-export type InventoryItem = z.infer<typeof InventoryItem>;
+export type PurchaseRuleInput = z.infer<typeof PurchaseRuleInput>;
 
+export const PurchaseRule = PurchaseRuleInput.extend({
+  id: z.string(),
+  unit: BaseUnit,
+  /** From this moment the rule is due (ISO). Moved forward by everyDays after each successful purchase. */
+  nextDueAt: z.string(),
+  lastPurchasedAt: z.string().optional(),
+});
+export type PurchaseRule = z.infer<typeof PurchaseRule>;
+
+/** What is due now for one category, derived from the rules (never from the agent). */
 export const Need = z.object({
   category: Category,
-  quantity: z.number().nonnegative(), // in base unit
+  quantity: z.number().nonnegative(), // in base unit, still to buy this cycle
   unit: BaseUnit,
+  ruleId: z.string().optional(),
+  maxUnitPriceGEL: z.number().optional(),
+  supplierIds: z.array(z.string()).optional(),
 });
 export type Need = z.infer<typeof Need>;
 

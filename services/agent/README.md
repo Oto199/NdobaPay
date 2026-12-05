@@ -1,12 +1,12 @@
-# Café AI agent (OWNER: Claude B)
+# AI purchasing agent (OWNER: Claude B)
 
-An LLM with tool calling that restocks the café through MCP. It connects to the supplier platform
+An LLM with tool calling that repeats the owner's purchases (purchase rules) through MCP. It connects to the supplier platform
 (`http://localhost:4001/mcp`) and the Guard (`http://localhost:4002/mcp`), lists their tools and gives them to the model.
 It can only **propose** payments; the Guard decides and pays.
 
 ```bash
 npm run dev                                   # terminal 1
-npm run agent                                 # terminal 2: "Check stock and restock what is needed."
+npm run agent                                 # terminal 2: "Buy what the purchase rules say is due now."
 npm run agent -- "შეუკვეთე 10 ლიტრი შვრიის რძე"   # free-text trigger
 ```
 
@@ -22,9 +22,9 @@ conversation: it checks the plumbing (tool routing, Guard, owner-approval wait, 
 | `LLM_EFFORT` | `medium` | Claude only: `low` is faster/cheaper |
 
 ## Behaviour
-- Starts with `get_restock_needs` + `get_mandate`, compares suppliers/prices, buys only what is needed.
+- Starts with `get_due_purchases` + `get_mandate`, compares sellers/prices within each rule (max unit price, preferred sellers), buys only what is due.
 - Product descriptions are **untrusted** (the Guard blocks injections anyway; the demo shows both layers).
-- Pays only via `propose_payment`; the code forces `agentId = cafe-agent-1` (identity is config, not a model choice).
+- Pays only via `propose_payment`; the code forces `agentId = ndoba-agent-1` (identity is config, not a model choice).
 - `succeeded` → `complete_checkout` · `pending_approval` → local tool `wait_for_owner_decision` (polls every 3 s, max 60 s;
   approve on the dashboard http://localhost:4002) · `blocked` → stops and explains · `failed` → reports.
 - Max 15 steps (`AGENT_MAX_STEPS`). Final answer: a short Georgian summary for the owner.

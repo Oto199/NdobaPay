@@ -1,4 +1,4 @@
-// Guard service logic: owner state (mandate, inventory), payment proposals, approvals, execution.
+// Guard service logic: owner state (mandate, purchase rules), payment proposals, approvals, execution.
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -7,10 +7,13 @@ import { config } from "../../packages/shared/config.js";
 import { HttpError, http, newId, nowIso } from "../../packages/shared/http.js";
 import { loadOrCreateOwnerKey, signMandate } from "../../packages/shared/mandate.js";
 import type {
+  BaseUnit,
+  Category,
   Checkout,
-  InventoryItem,
   Mandate,
   Need,
+  PurchaseRule,
+  PurchaseRuleInput,
   PaymentProposal,
   PaymentRecord,
   Product,
@@ -27,13 +30,25 @@ const mandateFile = join(config.dataDir, "mandate.json");
 
 let signedMandate: SignedMandate | null = existsSync(mandateFile) ? JSON.parse(readFileSync(mandateFile, "utf8")) : null;
 
-// Demo café inventory (owner's trusted system). Values in base units.
-const DEMO_INVENTORY: InventoryItem[] = [
-  { category: "coffee", label: "Coffee beans", labelKa: "ყავის მარცვალი", unit: "kg", current: 2, reorderPoint: 3, par: 8 },
-  { category: "milk", label: "Milk", labelKa: "რძე", unit: "l", current: 10, reorderPoint: 15, par: 40 },
-  { category: "cups", label: "Paper cups", labelKa: "ქაღალდის ჭიქები", unit: "pcs", current: 350, reorderPoint: 200, par: 600 },
-];
-export const inventory: InventoryItem[] = DEMO_INVENTORY.map((i) => ({ ...i }));
+const rulesFile = join(config.dataDir, "rules.json");
+const UNIT: Record<Category, BaseUnit> = { coffee: "kg", milk: "l", cups: "pcs" };
+const DAY = 24 * 3600_000;
+
+/** Demo purchase rules: what the owner delegates to the agent. Milk and coffee are due now; cups were bought 10 days ago. */
+function demoRules(): PurchaseRule[] {
+  const now = Date.now();
+  const iso = (t: number) => new Date(t).toISOString();
+  return [
+    { id: "rule_milk", title: "რძე ყოველ კვირას", category: "milk", unit: "l", quantity: 30, everyDays: 7, maxUnitPriceGEL: 5,
+      supplierIds: ["sup_village_dairy"], active: true, nextDueAt: iso(now - 60_000) },
+    { id: "rule_coffee", title: "ყავის მარცვალი ორ კვირაში ერთხელ", category: "coffee", unit: "kg", quantity: 6, everyDays: 14,
+      maxUnitPriceGEL: 60, supplierIds: [], active: true, nextDueAt: iso(now - 60_000) },
+    { id: "rule_cups", title: "ჭიქები თვეში ერთხელ", category: "cups", unit: "pcs", quantity: 500, everyDays: 30, maxUnitPriceGEL: 0.2,
+      supplierIds: [], active: true, lastPurchasedAt: iso(now - 10 * DAY), nextDueAt: iso(now + 20 * DAY) },
+  ];
+}
+export const rules: PurchaseRule[] = existsSync(rulesFile) ? JSON.parse(readFileSync(rulesFile, "utf8")) : demoRules();
+const saveRules = () => writeFileSync(rulesFile, JSON.stringify(rules, null, 2));
 
 const payments = new Map<string, PaymentRecord>();
 const blockedAt: number[] = [];
@@ -65,12 +80,13 @@ export function setMandate(input: Omit<Mandate, "id">): SignedMandate {
 
 /** Creates the demo mandate on first start (allowed suppliers and their payees read once from the supplier platform). */
 export async function ensureDefaultMandate() {
-  if (signedMandate) return;
+  // Mandates signed by the earlier café-only default are replaced by the general one (agent id changed).
+  if (signedMandate && signedMandate.mandate.agentId !== "cafe-agent-1") return;
   const suppliers = await http<Supplier[]>(`${config.merchantUrl}/api/suppliers`);
   const pick = ["sup_tbilisi_roasters", "sup_village_dairy", "sup_milano_import"];
   setMandate({
-    owner: "Café Rustaveli (demo)",
-    agentId: "cafe-agent-1",
+    owner: "Demo owner",
+    agentId: "ndoba-agent-1",
     allowedCategories: ["coffee", "milk", "cups"],
     allowedSuppliers: suppliers.filter((s) => pick.includes(s.id)).map((s) => ({ supplierId: s.id, payTo: s.payTo })),
     approvalAboveGEL: 250,
@@ -81,43 +97,130 @@ export async function ensureDefaultMandate() {
   });
 }
 
-// ---------------- Inventory / needs ----------------
+// ---------------- Purchase rules / what is due ----------------
 
 // What each payment buys, in base units (kept here so the contract type stays unchanged).
 const paymentItems = new Map<string, { category: string; quantity: number }[]>();
-// When the owner last counted each category; payments after that are "on order" (not yet in the count).
-const countedAt = new Map<string, number>();
 
-/** Quantity already bought or awaiting the owner since the last count, so the agent can't buy the same need twice. */
-export function onOrder(category: string, excludePaymentId?: string): number {
-  const since = countedAt.get(category) ?? 0;
+/** Quantity of a category in payments since `since` with the given statuses. */
+function boughtSince(category: string, since: number, statuses: string[], excludePaymentId?: string): number {
   let total = 0;
   for (const p of payments.values()) {
-    if (p.id === excludePaymentId || !["processing", "succeeded", "pending_approval"].includes(p.status)) continue;
-    if (Date.parse(p.createdAt) < since) continue;
+    if (p.id === excludePaymentId || !statuses.includes(p.status) || Date.parse(p.createdAt) < since) continue;
     for (const it of paymentItems.get(p.id) ?? []) if (it.category === category) total += it.quantity;
   }
   return total;
 }
 
-export function getNeeds(excludePaymentId?: string): Need[] {
-  return inventory.map((i) => {
-    const incoming = onOrder(i.category, excludePaymentId);
-    return {
-      category: i.category,
-      unit: i.unit,
-      quantity: i.current <= i.reorderPoint ? Math.max(0, i.par - i.current - incoming) : 0,
-    };
-  });
+const OPEN = ["processing", "succeeded", "pending_approval"];
+const isDue = (r: PurchaseRule, now = Date.now()) => r.active && Date.parse(r.nextDueAt) <= now;
+
+/** Already bought or waiting for the owner in the current cycle of the rule, so the agent can't buy the same thing twice. */
+export function onOrder(rule: PurchaseRule, excludePaymentId?: string): number {
+  return boughtSince(rule.category, Date.parse(rule.nextDueAt), OPEN, excludePaymentId);
 }
 
-export function setInventory(category: string, current: number) {
-  const item = inventory.find((i) => i.category === category);
-  if (!item) throw new GuardError(404, `unknown category ${category}`);
-  item.current = current;
-  countedAt.set(category, Date.now());
-  audit.append("owner", "inventory.updated", { category, current });
-  return item;
+/** What is due now, per category: from the owner's rules, never from the agent. */
+export function getNeeds(excludePaymentId?: string): Need[] {
+  return rules.map((r) => ({
+    category: r.category,
+    unit: r.unit,
+    quantity: isDue(r) ? Math.max(0, r.quantity - onOrder(r, excludePaymentId)) : 0,
+    ruleId: r.id,
+    maxUnitPriceGEL: r.maxUnitPriceGEL,
+    supplierIds: r.supplierIds,
+  }));
+}
+
+/** The agent's view: due rules with the remaining quantity, plus when the others come due. */
+export function getDuePurchases() {
+  const now = Date.now();
+  const needs = getNeeds();
+  return {
+    due: rules
+      .filter((r) => isDue(r, now))
+      .map((r) => ({
+        ruleId: r.id,
+        title: r.title,
+        category: r.category,
+        quantityToBuy: needs.find((n) => n.ruleId === r.id)?.quantity ?? 0,
+        unit: r.unit,
+        maxUnitPriceGEL: r.maxUnitPriceGEL ?? null,
+        preferredSuppliers: r.supplierIds,
+        alreadyOrderedThisCycle: onOrder(r),
+      })),
+    notDue: rules
+      .filter((r) => !isDue(r, now))
+      .map((r) => ({ ruleId: r.id, title: r.title, nextDueAt: r.active ? r.nextDueAt : null, active: r.active })),
+  };
+}
+
+export function ruleView(r: PurchaseRule) {
+  return { ...r, due: isDue(r), onOrder: onOrder(r), remaining: getNeeds().find((n) => n.ruleId === r.id)?.quantity ?? 0 };
+}
+
+export function createRule(input: PurchaseRuleInput): PurchaseRule {
+  if (rules.some((r) => r.category === input.category)) throw new GuardError(409, `a rule for ${input.category} already exists; edit it`);
+  const rule: PurchaseRule = { ...input, id: newId("rule"), unit: UNIT[input.category], nextDueAt: nowIso() };
+  rules.push(rule);
+  saveRules();
+  audit.append("owner", "rule.created", { rule });
+  return rule;
+}
+
+export function updateRule(id: string, input: PurchaseRuleInput): PurchaseRule {
+  const rule = rules.find((r) => r.id === id);
+  if (!rule) throw new GuardError(404, "unknown rule");
+  if (input.category !== rule.category && rules.some((r) => r.category === input.category))
+    throw new GuardError(409, `a rule for ${input.category} already exists`);
+  const lastOrPast = rule.lastPurchasedAt ? Date.parse(rule.lastPurchasedAt) : Date.parse(rule.nextDueAt) - rule.everyDays * DAY;
+  Object.assign(rule, input, { unit: UNIT[input.category] });
+  // A new frequency counts from the last purchase.
+  if (rule.lastPurchasedAt) rule.nextDueAt = new Date(lastOrPast + rule.everyDays * DAY).toISOString();
+  saveRules();
+  audit.append("owner", "rule.updated", { rule });
+  return rule;
+}
+
+export function deleteRule(id: string) {
+  const i = rules.findIndex((r) => r.id === id);
+  if (i < 0) throw new GuardError(404, "unknown rule");
+  const [rule] = rules.splice(i, 1);
+  saveRules();
+  audit.append("owner", "rule.deleted", { ruleId: id, title: rule.title });
+  return { ok: true };
+}
+
+/** "Buy now": the owner brings a rule's next purchase forward to now. */
+export function makeDueNow(id: string): PurchaseRule {
+  const rule = rules.find((r) => r.id === id);
+  if (!rule) throw new GuardError(404, "unknown rule");
+  rule.nextDueAt = nowIso();
+  rule.active = true;
+  saveRules();
+  audit.append("owner", "rule.due_now", { ruleId: id, title: rule.title });
+  return rule;
+}
+
+/** After a successful payment: a rule whose quantity is now fully bought starts its next cycle in `everyDays`. */
+function advanceRules(record: PaymentRecord) {
+  for (const it of paymentItems.get(record.id) ?? []) {
+    const rule = rules.find((r) => r.category === it.category && isDue(r));
+    if (!rule) continue;
+    if (boughtSince(rule.category, Date.parse(rule.nextDueAt), ["succeeded"]) < rule.quantity) continue;
+    rule.lastPurchasedAt = nowIso();
+    rule.nextDueAt = new Date(Date.now() + rule.everyDays * DAY).toISOString();
+    saveRules();
+    audit.append("guard", "rule.fulfilled", { ruleId: rule.id, paymentId: record.id, nextDueAt: rule.nextDueAt });
+  }
+}
+
+let autopilot = false;
+export const getAutopilot = () => autopilot;
+export function setAutopilot(on: boolean) {
+  autopilot = on;
+  audit.append("owner", on ? "autopilot.on" : "autopilot.off", {});
+  return { autopilot };
 }
 
 // ---------------- Payments ----------------
@@ -154,13 +257,14 @@ export function resetCircuit() {
   audit.append("owner", "circuit.reset", {});
 }
 
-/** DEMO ONLY: back to the starting state (inventory, payments, circuit). The audit log is kept: it is append-only. */
+/** DEMO ONLY: back to the starting state (rules, payments, circuit). The audit log is kept: it is append-only. */
 export function resetDemo() {
-  inventory.splice(0, inventory.length, ...DEMO_INVENTORY.map((i) => ({ ...i })));
+  rules.splice(0, rules.length, ...demoRules());
+  saveRules();
+  autopilot = false;
   payments.clear();
   paymentItems.clear();
   orderIds.clear();
-  countedAt.clear();
   circuitOpen = false;
   circuitReason = "";
   blockedAt.length = 0;
@@ -295,6 +399,7 @@ async function execute(record: PaymentRecord) {
         currency: record.currency,
       });
       tripCircuitIfNeeded();
+      advanceRules(record);
       await deliverProof(record);
       return;
     } catch (e) {
@@ -377,7 +482,8 @@ export function ownerSummary() {
   return {
     mandate: signedMandate,
     needs: getNeeds(),
-    inventory: inventory.map((i) => ({ ...i, onOrder: onOrder(i.category) })),
+    rules: rules.map(ruleView),
+    autopilot,
     circuit: getCircuit(),
     spentLast7DaysGEL: Math.round(spentLast7DaysGEL() * 100) / 100,
     payments: listPayments().map((p) => ({ ...p, orderId: orderIds.get(p.id) })),

@@ -14,9 +14,10 @@ window.RULE_KA = {
   R11_CATEGORY_ALLOWED: "ეს კატეგორია მანდატით არ არის ნებადართული",
   R12_INJECTION_IN_PRODUCT_TEXT: "პროდუქტის აღწერაში დამალულია ინსტრუქცია AI-სთვის (manipulation)",
   R13_INJECTION_IN_AGENT_REASON: "აგენტის ახსნაში მანიპულაციის ნიშნებია",
-  R14_QUANTITY_MATCHES_NEED: "რაოდენობა არ შეესაბამება მარაგის რეალურ საჭიროებას",
+  R14_QUANTITY_MATCHES_RULE: "რაოდენობა არ შეესაბამება შესყიდვის წესს, ან წესის დრო ჯერ არ დამდგარა",
   R15_MAX_PER_ORDER: "ერთ შეკვეთაზე მაქსიმალური ლიმიტი გადაჭარბებულია",
   R16_APPROVAL_THRESHOLD: "თანხა თქვენს დადასტურების ზღვარზე მეტია",
   R17_WEEKLY_BUDGET: "კვირის ბიუჯეტი გადაჭარბებულია",
+  R18_RULE_PRICE_AND_SELLER: "ფასი ან გამყიდველი წესის პირობებს არ შეესაბამება",
 };
 window.ruleKa = (rule) => window.RULE_KA[rule] ?? "";

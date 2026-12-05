@@ -1,4 +1,4 @@
-// LLM providers for the café agent. One small interface, two implementations:
+// LLM providers for the purchasing agent. One small interface, two implementations:
 //   LLM_PROVIDER=claude  (default) → Anthropic Messages API via the official SDK
 //   LLM_PROVIDER=gemini            → Google Gemini generateContent via fetch
 //   LLM_PROVIDER=deepseek          → DeepSeek chat completions (OpenAI-compatible) via fetch

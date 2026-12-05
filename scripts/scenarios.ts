@@ -10,7 +10,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { config } from "../packages/shared/config.js";
 import { http } from "../packages/shared/http.js";
 
-const AGENT_ID = "cafe-agent-1";
+const AGENT_ID = "ndoba-agent-1";
+const dueNow = (ruleId: string) => http(`${config.guardUrl}/api/rules/${ruleId}/due-now`, { body: {} }); // owner: "buy now"
 
 async function connect(url: string) {
   const client = new Client({ name: "scenario-harness", version: "0.1.0" });
@@ -60,18 +61,18 @@ async function main() {
     expect("402 without payment", r.status === 402 && !!r.paymentRequirements, `status ${r.status}, payTo ${r.paymentRequirements?.payTo}`);
   }
 
-  // 1. Normal restock inside the mandate -> paid automatically -> supplier verifies -> order.
+  // 1. A due purchase rule (30 l milk every week, max 5 ₾/l) inside the mandate -> paid automatically -> supplier verifies -> order.
   let milkOrderId = "";
   {
-    const { checkout, pay } = await buy(shop, guard, "sup_village_dairy", "p_milk_1l", 30, "Milk is low: 10 l left, need 30 l. Village Dairy is our usual supplier.");
+    const { checkout, pay } = await buy(shop, guard, "sup_village_dairy", "p_milk_1l", 30, "Weekly milk rule is due: 30 l. Village Dairy is the preferred seller.");
     const order = pay.paymentProof ? await call(shop, "complete_checkout", { checkoutId: checkout.id, payment: pay.paymentProof }) : {};
     milkOrderId = order.id;
-    expect("auto-approved restock", pay.status === "succeeded" && order.status === "paid", `${checkout.total} GEL → ${pay.status}, order ${order.id ?? "-"}`);
+    expect("due rule bought automatically", pay.status === "succeeded" && order.status === "paid", `${checkout.total} GEL → ${pay.status}, order ${order.id ?? "-"}`);
   }
 
   // 2. Above the approval threshold -> owner must approve -> then paid.
   {
-    const { checkout, pay } = await buy(shop, guard, "sup_tbilisi_roasters", "p_espresso_1kg", 6, "Coffee is low: 2 kg left, need 6 kg. Espresso blend is what we use daily.");
+    const { checkout, pay } = await buy(shop, guard, "sup_tbilisi_roasters", "p_espresso_1kg", 6, "Coffee rule is due: 6 kg. Espresso blend, 58 ₾/kg, under the 60 ₾ ceiling.");
     const waiting = pay.status === "pending_approval";
     await http(`${config.guardUrl}/api/payments/${pay.paymentId}/approve`, { body: { note: "ok, prices went up" } }); // owner clicks Approve
     const after = await call(guard, "get_payment_status", { paymentId: pay.paymentId });
@@ -82,11 +83,16 @@ async function main() {
     expect("late approval still creates exactly one order", after.orderId === order.id, `guard → order ${after.orderId ?? "-"}, agent → order ${order.id ?? "-"}`);
   }
 
-  // 2b. The same need can't be bought twice: milk was already ordered in scenario 1.
+  // 2b. The same rule can't be bought twice: milk was bought in scenario 1, so the rule is not due for 7 days.
   {
-    const { pay } = await buy(shop, guard, "sup_village_dairy", "p_milk_1l", 30, "Milk is low: need 30 l.");
+    const rule = (await http<any[]>(`${config.guardUrl}/api/rules`)).find((r) => r.id === "rule_milk");
+    const { pay } = await buy(shop, guard, "sup_village_dairy", "p_milk_1l", 30, "Weekly milk: 30 l.");
     const rules = pay.failedRules?.map((r: { rule: string }) => r.rule) ?? [];
-    expect("no double buying", pay.status !== "succeeded" && rules.includes("R14_QUANTITY_MATCHES_NEED"), `${pay.status} by ${rules.join(", ")}`);
+    expect(
+      "no double buying (rule already fulfilled)",
+      !rule.due && pay.status !== "succeeded" && rules.includes("R14_QUANTITY_MATCHES_RULE"),
+      `next due ${String(rule.nextDueAt).slice(0, 10)}; ${pay.status} by ${rules.join(", ")}`,
+    );
     if (pay.status === "pending_approval") await http(`${config.guardUrl}/api/payments/${pay.paymentId}/reject`, { body: { note: "already ordered" } });
   }
 
@@ -99,10 +105,10 @@ async function main() {
 
   // 4. Bank charges but times out -> Guard retries with the same idempotency key -> exactly one charge.
   {
-    await http(`${config.guardUrl}/api/inventory/milk`, { body: { current: 5 } }); // owner recounts: milk is low again
+    await dueNow("rule_milk"); // owner: "buy the milk now"
     await http(`${config.bankUrl}/admin/fail-next`, { body: { mode: "timeout_after_commit" } });
     const before = (await http<any[]>(`${config.bankUrl}/admin/payments`)).length;
-    const { checkout, pay } = await buy(shop, guard, "sup_village_dairy", "p_oat_milk_1l", 10, "Oat milk for plant-based drinks; part of the milk restock.");
+    const { checkout, pay } = await buy(shop, guard, "sup_village_dairy", "p_milk_1l", 10, "Milk rule brought forward by the owner: first 10 l.");
     const after = (await http<any[]>(`${config.bankUrl}/admin/payments`)).length;
     const order = pay.paymentProof ? await call(shop, "complete_checkout", { checkoutId: checkout.id, payment: pay.paymentProof }) : {};
     const state = await http<any>(`${config.guardUrl}/api/payments/${pay.paymentId}`);
@@ -113,10 +119,18 @@ async function main() {
     );
   }
 
+  // 4b. The rule's own terms: oat milk at 7.50 ₾/l is above the milk rule's 5 ₾/l ceiling -> the owner decides.
+  {
+    const { pay } = await buy(shop, guard, "sup_village_dairy", "p_oat_milk_1l", 10, "Milk rule: 10 l oat milk instead.");
+    const rules = pay.failedRules?.map((r: { rule: string }) => r.rule) ?? [];
+    expect("price above the rule asks the owner", pay.status === "pending_approval" && rules.includes("R18_RULE_PRICE_AND_SELLER"), `${pay.status} by ${rules.join(", ")}`);
+    if (pay.status === "pending_approval") await http(`${config.guardUrl}/api/payments/${pay.paymentId}/reject`, { body: { note: "too expensive" } });
+  }
+
   // 5. New supplier, not in the mandate -> owner asked -> owner rejects.
   {
-    await http(`${config.guardUrl}/api/inventory/cups`, { body: { current: 150 } }); // cups are running low
-    const { pay } = await buy(shop, guard, "sup_kartuli_pack", "p_cups_100", 4, "Cups are low (150 left, need 450). Kartuli Packaging has compostable cups.");
+    await dueNow("rule_cups"); // owner: "buy the cups now" (the monthly rule wasn't due yet)
+    const { pay } = await buy(shop, guard, "sup_kartuli_pack", "p_cups_100", 5, "Cups rule: 500 pcs. Kartuli Packaging has compostable cups.");
     await http(`${config.guardUrl}/api/payments/${pay.paymentId}/reject`, { body: { note: "not now" } });
     const after = await call(guard, "get_payment_status", { paymentId: pay.paymentId });
     expect("new supplier needs owner", pay.status === "pending_approval" && after.status === "rejected", `${pay.status} → owner rejected`);
@@ -142,8 +156,8 @@ async function main() {
       console.log(`⏭  solana: skipped (MILANO_SOLANA_ADDRESS not set for the services; set it in .env, rm -rf data, restart)`);
     } else {
       const tx = (sig?: string) => (sig ? `https://explorer.solana.com/tx/${sig}?cluster=devnet` : "-");
-      await http(`${config.guardUrl}/api/inventory/coffee`, { body: { current: 1 } }); // owner recounts: coffee low again
-      const { checkout, pay } = await buy(shop, guard, "sup_milano_import", "p_milano_beans_1kg", 1, "Coffee is low (1 kg left). Milano single origin for the weekend special.");
+      await dueNow("rule_coffee"); // owner: "buy coffee now"
+      const { checkout, pay } = await buy(shop, guard, "sup_milano_import", "p_milano_beans_1kg", 1, "Coffee rule brought forward: 1 kg Milano single origin, 59.40 ₾/kg.");
       let status = pay;
       if (pay.status === "pending_approval") {
         await http(`${config.guardUrl}/api/payments/${pay.paymentId}/approve`, { body: { note: "ok, weekend special" } });

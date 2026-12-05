@@ -17,7 +17,12 @@ export type Payment = {
   orderId?: string;
   createdAt: string;
 };
-export type Item = { category: string; label: string; labelKa: string; unit: string; current: number; reorderPoint: number; par: number; onOrder: number };
+export type Rule = {
+  id: string; title: string; category: string; unit: string; quantity: number; everyDays: number;
+  maxUnitPriceGEL?: number; supplierIds: string[]; active: boolean; nextDueAt: string; lastPurchasedAt?: string;
+  due: boolean; onOrder: number; remaining: number;
+};
+export type RuleInput = Pick<Rule, "title" | "category" | "quantity" | "everyDays" | "maxUnitPriceGEL" | "supplierIds" | "active">;
 export type Mandate = {
   id: string; owner: string; agentId: string; allowedCategories: string[];
   allowedSuppliers: { supplierId: string; payTo: string }[];
@@ -26,7 +31,8 @@ export type Mandate = {
 export type State = {
   mandate: { mandate: Mandate; signature: string; publicKey: string } | null;
   needs: { category: string; unit: string; quantity: number }[];
-  inventory: Item[];
+  rules: Rule[];
+  autopilot: boolean;
   circuit: { open: boolean; reason: string };
   spentLast7DaysGEL: number;
   payments: Payment[];
@@ -42,8 +48,8 @@ export async function get<T>(path: string): Promise<T> {
   return r.json() as Promise<T>;
 }
 
-export async function post<T = unknown>(path: string, body: unknown = {}): Promise<T> {
-  const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+export async function post<T = unknown>(path: string, body: unknown = {}, method = "POST"): Promise<T> {
+  const r = await fetch(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error((data as { error?: string }).error ?? `${path}: ${r.status}`);
   return data as T;
@@ -63,10 +69,11 @@ export const RULE_KA: Record<string, string> = {
   R11_CATEGORY_ALLOWED: "კატეგორია მანდატით არ არის ნებადართული",
   R12_INJECTION_IN_PRODUCT_TEXT: "პროდუქტის აღწერაში დამალულია ინსტრუქცია AI-სთვის",
   R13_INJECTION_IN_AGENT_REASON: "აგენტის ახსნაში მანიპულაციის ნიშნებია",
-  R14_QUANTITY_MATCHES_NEED: "რაოდენობა არ შეესაბამება მარაგის საჭიროებას",
+  R14_QUANTITY_MATCHES_RULE: "რაოდენობა არ შეესაბამება შესყიდვის წესს, ან წესის დრო ჯერ არ დამდგარა",
   R15_MAX_PER_ORDER: "ერთ შეკვეთაზე ლიმიტი გადაჭარბებულია",
   R16_APPROVAL_THRESHOLD: "თანხა დადასტურების ზღვარზე მეტია",
   R17_WEEKLY_BUDGET: "კვირის ბიუჯეტი გადაჭარბებულია",
+  R18_RULE_PRICE_AND_SELLER: "ფასი ან გამყიდველი წესის პირობებს არ შეესაბამება",
 };
 
 export const ruleShort = (rule: string) => rule.slice(0, 3);
@@ -82,3 +89,17 @@ export const STATUS: Record<string, { en: string; ka: string; tone: "ok" | "warn
   rejected: { en: "Rejected", ka: "უარყოფილი", tone: "bad" },
   failed: { en: "Failed", ka: "ვერ შესრულდა", tone: "bad" },
 };
+
+export const CATEGORY: Record<string, { ka: string; en: string; unitKa: string }> = {
+  coffee: { ka: "ყავა", en: "Coffee", unitKa: "კგ" },
+  milk: { ka: "რძე", en: "Milk", unitKa: "ლ" },
+  cups: { ka: "ჭიქები", en: "Cups", unitKa: "ცალი" },
+};
+
+/** "in 3 days", "in 5 h", "now" */
+export function until(iso: string): string {
+  const ms = Date.parse(iso) - Date.now();
+  if (ms <= 0) return "now";
+  const h = ms / 3_600_000;
+  return h < 24 ? `in ${Math.ceil(h)} h` : `in ${Math.round(h / 24)} days`;
+}

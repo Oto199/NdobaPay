@@ -100,9 +100,26 @@ test("prompt injection in product text is blocked", () => {
   assert.ok(failed(d).includes("R12_INJECTION_IN_PRODUCT_TEXT"));
 });
 
-test("ordering far more than needed is blocked; a bit more needs approval", () => {
+test("ordering far more than the rule says is blocked; a bit more needs approval", () => {
   assert.equal(evaluate(ctx({ checkout: checkout(70) })).outcome, "blocked");
-  assert.ok(failed(evaluate(ctx({ checkout: checkout(40) }))).includes("R14_QUANTITY_MATCHES_NEED"));
+  assert.ok(failed(evaluate(ctx({ checkout: checkout(40) }))).includes("R14_QUANTITY_MATCHES_RULE"));
+});
+
+test("nothing due: an off-rule purchase needs the owner", () => {
+  const d = evaluate(ctx({ needs: [{ category: "milk", quantity: 0, unit: "l" }] }));
+  assert.equal(d.outcome, "blocked"); // 30 l with nothing due is far beyond a pack
+  const small = evaluate(ctx({ checkout: checkout(1), needs: [{ category: "milk", quantity: 0, unit: "l" }] }));
+  assert.deepEqual(failed(small), ["R14_QUANTITY_MATCHES_RULE"]);
+  assert.equal(small.outcome, "needs_approval");
+});
+
+test("price above the rule's ceiling or a non-preferred seller needs the owner", () => {
+  const pricey = evaluate(ctx({ needs: [{ category: "milk", quantity: 30, unit: "l", maxUnitPriceGEL: 3.5 }] }));
+  assert.deepEqual(failed(pricey), ["R18_RULE_PRICE_AND_SELLER"]);
+  assert.equal(pricey.outcome, "needs_approval");
+  const other = evaluate(ctx({ needs: [{ category: "milk", quantity: 30, unit: "l", supplierIds: ["sup_z"] }] }));
+  assert.deepEqual(failed(other), ["R18_RULE_PRICE_AND_SELLER"]);
+  assert.equal(evaluate(ctx({ needs: [{ category: "milk", quantity: 30, unit: "l", maxUnitPriceGEL: 4, supplierIds: ["sup_a"] }] })).outcome, "approved");
 });
 
 test("category outside the mandate is blocked", () => {
