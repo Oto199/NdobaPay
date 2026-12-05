@@ -25,6 +25,7 @@ Backup plan if the LLM is slow or the Wi-Fi fails: `npm run scenarios` runs the 
 no double buying, injection, price above the rule, timeout + retry, new supplier, refund, audit) without the LLM in ~5 seconds; the dashboard shows the results.
 
 Things that can go wrong:
+- **Solana approval is slow** → on Devnet the payment plus the seller's on-chain check can take 5–10 s after you tap Approve. Wait for the Explorer link; don't tap again (a second tap is refused anyway: the payment is no longer pending).
 - **Agent run fails immediately** → no/invalid `LLM_API_KEY`; the feed shows the error.
 - **"Spending frozen"** (circuit breaker) after several injection tests → click **Unfreeze** in the red banner, or **Reset demo**.
 - **Milano payTo shows `SET_MILANO_SOLANA_ADDRESS`** → set `MILANO_SOLANA_ADDRESS` in `.env`, then `rm -f data/mandate.json` and restart (deleting all of `data/` also works but makes a new owner key)

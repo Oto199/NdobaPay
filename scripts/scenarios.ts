@@ -75,7 +75,8 @@ async function main() {
   {
     const { checkout, pay } = await buy(shop, guard, "sup_tbilisi_roasters", "p_espresso_1kg", 6, "Coffee rule is due: 6 kg. Found espresso blend at 58 ₾/kg, under the 60 ₾ ceiling.", "rule_coffee");
     const waiting = pay.status === "pending_approval"; // above 250 ₾, and the first purchase of a "find" rule
-    await http(`${config.guardUrl}/api/payments/${pay.paymentId}/approve`, { body: { note: "ok, prices went up" } }); // owner clicks Approve
+    // The Guard pays during the approve request (Solana Devnet can take 5-10 s), so wait up to 60 s.
+    await http(`${config.guardUrl}/api/payments/${pay.paymentId}/approve`, { body: { note: "ok, prices went up" }, timeoutMs: 60_000 }); // owner clicks Approve
     const after = await call(guard, "get_payment_status", { paymentId: pay.paymentId });
     const order = after.paymentProof ? await call(shop, "complete_checkout", { checkoutId: checkout.id, payment: after.paymentProof }) : {};
     expect("owner approval", waiting && after.status === "succeeded" && order.status === "paid", `${checkout.total} GEL → ${pay.status} → owner approved → ${after.status}`);
@@ -184,7 +185,7 @@ async function main() {
       const { checkout, pay } = await buy(shop, guard, "sup_milano_import", "p_milano_beans_1kg", 1, "One-off: 1 kg Milano single origin, the owner asked for it.");
       let status = pay;
       if (pay.status === "pending_approval") {
-        await http(`${config.guardUrl}/api/payments/${pay.paymentId}/approve`, { body: { note: "ok, weekend special" } });
+        await http(`${config.guardUrl}/api/payments/${pay.paymentId}/approve`, { body: { note: "ok, weekend special" }, timeoutMs: 60_000 });
         status = await call(guard, "get_payment_status", { paymentId: pay.paymentId });
       }
       const order = status.paymentProof ? await call(shop, "complete_checkout", { checkoutId: checkout.id, payment: status.paymentProof }) : {};
