@@ -111,7 +111,7 @@ export const products: Product[] = [
     description: "Single-origin beans imported from Milan. Paid in USDC on Solana.",
     packSize: 1,
     packUnit: "kg",
-    price: 18,
+    price: 22,
     currency: "USDC",
     stock: 30,
   },
