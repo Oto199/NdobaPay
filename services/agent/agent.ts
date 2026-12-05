@@ -71,8 +71,26 @@ async function callMcp(client: Client, name: string, args: Record<string, unknow
   return { text, isError: res.isError === true };
 }
 
+const RUN_ID = process.env.AGENT_RUN_ID ?? `run_cli_${Date.now().toString(36)}`;
+type FeedKind = "start" | "thought" | "tool_call" | "tool_result" | "summary" | "error" | "end";
+/** Post a step to the Guard's activity feed (dashboard). Best effort: never blocks or breaks the agent. */
+const pending: Promise<unknown>[] = [];
+function feed(kind: FeedKind, text: string, tool?: string) {
+  pending.push(
+    fetch(`${config.guardUrl}/api/agent/events`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ runId: RUN_ID, kind, text: text.slice(0, 4000), tool }),
+      signal: AbortSignal.timeout(2000),
+    }).catch(() => undefined),
+  );
+}
+
 const short = (s: string, n = 220) => (s.length > n ? `${s.slice(0, n)}…` : s);
 const log = (icon: string, msg: string) => console.log(`${icon} ${msg}`);
+
+/** The agent's identity is configuration, not something the model chooses. */
+const sentArgs = (call: ToolCall) => (call.name === "propose_payment" ? { ...call.args, agentId: AGENT_ID } : call.args);
 
 async function main() {
   const trigger = process.argv.slice(2).join(" ").trim() || "Check stock and restock what is needed.";
@@ -94,14 +112,14 @@ async function main() {
   const llm = createLlm(SYSTEM_PROMPT, trigger, tools);
   log("🤖", `Café agent · ${llm.label} · ${tools.length} tools`);
   log("📝", `Trigger: ${trigger}\n`);
+  feed("start", `${trigger} · ${llm.label}`);
 
   async function runTool(call: ToolCall): Promise<ToolOutput> {
     try {
       if (call.name === WAIT_TOOL.name) return { ...call, ...(await waitForOwner(guard, String(call.args.paymentId))) };
       const client = route.get(call.name);
       if (!client) return { ...call, text: JSON.stringify({ error: `unknown tool ${call.name}` }), isError: true };
-      // The agent's identity is configuration, not something the model chooses.
-      const args = call.name === "propose_payment" ? { ...call.args, agentId: AGENT_ID } : call.args;
+      const args = sentArgs(call);
       return { ...call, ...(await callMcp(client, call.name, args)) };
     } catch (e) {
       return { ...call, text: JSON.stringify({ error: (e as Error).message }), isError: true };
@@ -112,6 +130,7 @@ async function main() {
   for (let step = 1; step <= MAX_STEPS; step++) {
     const turn = await llm.next();
     if (turn.text) log("💭", turn.text);
+    if (turn.text && !turn.done) feed("thought", turn.text);
     if (turn.done) {
       finalText = turn.text;
       break;
@@ -119,22 +138,30 @@ async function main() {
     const results: ToolOutput[] = [];
     for (const call of turn.calls) {
       log("🔧", `[${step}] ${call.name} ${short(JSON.stringify(call.args), 160)}`);
+      feed("tool_call", JSON.stringify(sentArgs(call)), call.name);
       const out = await runTool(call);
       log(out.isError ? "⚠️ " : "   ↳", short(out.text));
+      feed(out.isError ? "error" : "tool_result", out.text, call.name);
       results.push(out);
     }
     llm.addToolResults(results);
-    if (step === MAX_STEPS) log("⏹️", `Stopped after ${MAX_STEPS} steps.`);
+    if (step === MAX_STEPS) {
+      log("⏹️", `Stopped after ${MAX_STEPS} steps.`);
+      feed("error", `stopped after ${MAX_STEPS} steps`);
+    }
   }
 
   console.log("\n──────── შეჯამება მფლობელისთვის ────────");
   console.log(finalText || "(no final summary)");
+  feed("summary", finalText || "(no final summary)");
+  await Promise.all(pending);
   await shop.close();
   await guard.close();
 }
 
 async function waitForOwner(guard: Client, paymentId: string) {
   log("⏳", `Waiting for the owner to approve/reject ${paymentId} (dashboard http://localhost:4002)…`);
+  feed("thought", `⏳ ველოდები მფლობელის გადაწყვეტილებას (${paymentId})`);
   const started = Date.now();
   let last = await callMcp(guard, "get_payment_status", { paymentId });
   while (Date.now() - started < POLL_MAX_MS) {
@@ -146,7 +173,9 @@ async function waitForOwner(guard: Client, paymentId: string) {
   return { text: JSON.stringify({ ...JSON.parse(last.text), note: "still waiting for the owner after 60 s; stop for this item" }), isError: false };
 }
 
-main().catch((e) => {
+main().catch(async (e) => {
   console.error("Agent failed:", e);
+  feed("error", `agent failed: ${(e as Error).message}`);
+  await Promise.all(pending);
   process.exit(1);
 });

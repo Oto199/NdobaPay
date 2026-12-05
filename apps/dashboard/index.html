@@ -21,6 +21,13 @@
   .mute { color: var(--mute); font-size: 12px; } code { font-size: 12px; }
   button { cursor: pointer; padding: 3px 10px; margin-right: 4px; }
   .circuit-open { color: var(--bad); font-weight: bold; }
+  .agent-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+  .agent-bar input { flex: 1; min-width: 220px; padding: 5px 8px; }
+  .primary { background: #1f6feb; color: #fff; border: 0; border-radius: 6px; padding: 6px 12px; }
+  #feed { max-height: 340px; overflow-y: auto; font-size: 13px; }
+  .ev { padding: 3px 0; border-bottom: 1px dashed var(--line); white-space: pre-wrap; }
+  .ev.summary { background: #dafbe1; padding: 6px; border-radius: 6px; } .ev.error { color: var(--bad); }
+  .ev.thought { color: #0550ae; } .ev .t { color: var(--mute); font-size: 11px; margin-right: 6px; }
 </style>
 </head>
 <body>
@@ -28,6 +35,14 @@
 <main>
   <section><h2>Restock needs · მარაგი</h2><table id="needs"></table></section>
   <section><h2>Mandate (signed) · მანდატი</h2><div id="mandate"></div></section>
+  <section class="wide"><h2>AI agent · აგენტი <span id="agentStatus" class="mute"></span></h2>
+    <div class="agent-bar">
+      <button class="primary" id="runDefault" onclick="runAgent()">▶ Check stock &amp; restock · შეამოწმე მარაგი</button>
+      <input id="agentPrompt" placeholder="ან დაწერე დავალება, მაგ.: შეუკვეთე 10 ლიტრი შვრიის რძე" onkeydown="if(event.key==='Enter')runAgent(this.value)">
+      <button onclick="runAgent($('agentPrompt').value)">Send · გაგზავნა</button>
+    </div>
+    <div id="feed"><div class="mute">The agent's steps appear here live: what it reads, what it proposes, what the Guard answers.</div></div>
+  </section>
   <section class="wide"><h2>Payments · გადახდები</h2><table id="payments"></table></section>
   <section class="wide"><h2>Audit log · აუდიტი <span id="verify" class="mute"></span></h2><table id="audit"></table></section>
 </main>
@@ -76,8 +91,43 @@ async function load() {
   $("audit").innerHTML = a.slice(-40).reverse().map((e) =>
     `<tr><td class="mute">#${e.seq} ${e.ts.slice(11, 19)}</td><td>${esc(e.actor)}</td><td><b>${esc(e.type)}</b></td><td><code>${esc(JSON.stringify(e.data)).slice(0, 300)}</code></td></tr>`).join("");
 }
+// ---- Agent feed (B3/B4) ----
+let feedSince = 0;
+const ICON = { start: "▶", thought: "💭", tool_call: "🔧", tool_result: "↳", summary: "✅", error: "⚠", end: "■" };
+function evText(e) {
+  if (e.kind === "tool_call") return `${e.tool}(${e.text.length > 160 ? e.text.slice(0, 160) + "…" : e.text})`;
+  if (e.kind === "tool_result") {
+    try { const r = JSON.parse(e.text); if (r && r.status) return `${e.tool} → ${r.status}${r.failedRules?.length ? " · " + r.failedRules.map((x) => x.rule).join(", ") : ""}`; } catch {}
+    return `${e.tool} → ${e.text.slice(0, 120)}${e.text.length > 120 ? "…" : ""}`;
+  }
+  return e.text;
+}
+async function loadFeed() {
+  const evs = await (await fetch(`/api/agent/events?since=${feedSince}`)).json();
+  if (evs.length) {
+    if (feedSince === 0) $("feed").innerHTML = "";
+    for (const e of evs) {
+      if (e.kind === "start") $("feed").insertAdjacentHTML("beforeend", `<div class="ev"><b>── run ${esc(e.runId)} ──</b></div>`);
+      $("feed").insertAdjacentHTML("beforeend", `<div class="ev ${esc(e.kind)}"><span class="t">${e.ts.slice(11, 19)}</span>${ICON[e.kind] ?? ""} ${esc(evText(e))}</div>`);
+      feedSince = e.seq;
+    }
+    $("feed").scrollTop = $("feed").scrollHeight;
+  }
+  const st = await (await fetch("/api/agent/status")).json();
+  $("agentStatus").textContent = st.running ? `· running: ${st.running.prompt}` : st.last ? `· last run ${st.last.status}` : "";
+  $("runDefault").disabled = !!st.running;
+}
+async function runAgent(prompt) {
+  const r = await fetch("/api/agent/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(prompt ? { prompt } : {}) });
+  if (!r.ok) alert((await r.json()).error);
+  $("agentPrompt").value = "";
+  loadFeed();
+}
+
 load();
+loadFeed();
 setInterval(load, 2000);
+setInterval(loadFeed, 1000);
 </script>
 </body>
 </html>

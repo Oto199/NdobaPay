@@ -7,6 +7,7 @@ import { config } from "../../packages/shared/config.js";
 import { mountMcp } from "../../packages/shared/mcpHttp.js";
 import { Category, Mandate } from "../../packages/shared/types.js";
 import { buildGuardMcp } from "./mcp.js";
+import { AgentEventInput, addAgentEvent, agentStatus, listAgentEvents, startAgentRun } from "./agentRunner.js";
 import {
   GuardError,
   audit,
@@ -50,6 +51,12 @@ app.post("/api/payments/:id/reject", route((req) => resolveApproval(String(req.p
 app.post("/api/circuit/reset", route(() => (resetCircuit(), { ok: true })));
 app.get("/api/audit", route((req) => audit.list(Number(req.query.since ?? 0))));
 app.get("/api/audit/verify", route(() => ({ ...audit.verify(), head: audit.head() })));
+
+// ---- Agent activity feed + run buttons (dashboard) ----
+app.post("/api/agent/events", route((req) => addAgentEvent(AgentEventInput.parse(req.body))));
+app.get("/api/agent/events", route((req) => listAgentEvents(Number(req.query.since ?? 0))));
+app.get("/api/agent/status", route(() => agentStatus()));
+app.post("/api/agent/run", route((req) => startAgentRun(z.object({ prompt: z.string().optional() }).parse(req.body ?? {}).prompt)));
 
 // ---- Agent channel ----
 mountMcp(app, "/mcp", buildGuardMcp);
