@@ -16,9 +16,9 @@ conversation: it checks the plumbing (tool routing, Guard, owner-approval wait, 
 ## Setup (`.env`, never committed)
 | Var | Default | |
 |---|---|---|
-| `LLM_PROVIDER` | `claude` | `claude` (Anthropic SDK) or `gemini` (REST) |
-| `LLM_API_KEY` | – | Anthropic or Gemini key. For Claude, if unset the SDK uses `ANTHROPIC_API_KEY` or `ant auth login` |
-| `LLM_MODEL` | `claude-opus-5-5` / `gemini-2.5-flash` | |
+| `LLM_PROVIDER` | `claude` | `claude` (Anthropic SDK), `gemini` or `deepseek` (REST, OpenAI-compatible) |
+| `LLM_API_KEY` | – | Anthropic, Gemini or DeepSeek key. For Claude, if unset the SDK uses `ANTHROPIC_API_KEY` or `ant auth login` |
+| `LLM_MODEL` | `claude-opus-5-5` / `gemini-2.5-flash` / `deepseek-chat` | |
 | `LLM_EFFORT` | `medium` | Claude only: `low` is faster/cheaper |
 
 ## Behaviour

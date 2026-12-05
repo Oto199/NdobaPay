@@ -1,6 +1,7 @@
 // LLM providers for the café agent. One small interface, two implementations:
 //   LLM_PROVIDER=claude  (default) → Anthropic Messages API via the official SDK
 //   LLM_PROVIDER=gemini            → Google Gemini generateContent via fetch
+//   LLM_PROVIDER=deepseek          → DeepSeek chat completions (OpenAI-compatible) via fetch
 // The key is read from LLM_API_KEY (in .env, never committed).
 
 import Anthropic from "@anthropic-ai/sdk";
@@ -22,14 +23,15 @@ export function createLlm(system: string, userPrompt: string, tools: ToolDef[]):
   const provider = (process.env.LLM_PROVIDER ?? "claude").toLowerCase();
   if (provider === "claude") return new ClaudeLlm(system, userPrompt, tools);
   if (provider === "gemini") return new GeminiLlm(system, userPrompt, tools);
-  throw new Error(`Unknown LLM_PROVIDER "${provider}" (use "claude" or "gemini")`);
+  if (provider === "deepseek") return new DeepSeekLlm(system, userPrompt, tools);
+  throw new Error(`Unknown LLM_PROVIDER "${provider}" (use "claude", "gemini" or "deepseek")`);
 }
 
 // ───────────────────────────── Claude ─────────────────────────────
 class ClaudeLlm implements Llm {
   readonly label: string;
   private client: Anthropic;
-  private model = process.env.LLM_MODEL ?? "claude-opus-5-5";
+  private model = process.env.LLM_MODEL || "claude-opus-5-5";
   private messages: Anthropic.Beta.BetaMessageParam[];
   private tools: Anthropic.Beta.BetaTool[];
 
@@ -85,7 +87,7 @@ type GeminiContent = { role: "user" | "model"; parts: GeminiPart[] };
 
 class GeminiLlm implements Llm {
   readonly label: string;
-  private model = process.env.LLM_MODEL ?? "gemini-2.5-flash";
+  private model = process.env.LLM_MODEL || "gemini-2.5-flash";
   private contents: GeminiContent[];
   private functionDeclarations: unknown[];
 
@@ -131,6 +133,68 @@ class GeminiLlm implements Llm {
         functionResponse: { name: r.name, response: r.isError ? { error: r.text } : { result: r.text } },
       })),
     });
+  }
+}
+
+// ───────────────────────────── DeepSeek ─────────────────────────────
+type OaToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
+type OaMessage =
+  | { role: "system" | "user"; content: string }
+  | { role: "assistant"; content: string | null; tool_calls?: OaToolCall[] }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+class DeepSeekLlm implements Llm {
+  readonly label: string;
+  private model = process.env.LLM_MODEL || "deepseek-chat";
+  private baseUrl = process.env.DEEPSEEK_BASE_URL ?? "https://api.deepseek.com";
+  private messages: OaMessage[];
+  private tools: unknown[];
+
+  constructor(system: string, userPrompt: string, tools: ToolDef[]) {
+    if (!process.env.LLM_API_KEY) throw new Error("LLM_API_KEY is not set (put it in .env)");
+    this.label = `deepseek (${this.model})`;
+    this.messages = [
+      { role: "system", content: system },
+      { role: "user", content: userPrompt },
+    ];
+    this.tools = tools.map((t) => ({
+      type: "function",
+      function: { name: t.name, description: t.description, parameters: { type: "object", ...stripSchemaMeta(t.inputSchema) } },
+    }));
+  }
+
+  async next(): Promise<Turn> {
+    const res = await fetch(`${this.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${process.env.LLM_API_KEY}` },
+      body: JSON.stringify({ model: this.model, messages: this.messages, tools: this.tools, max_tokens: 4096 }),
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (!res.ok) throw new Error(`DeepSeek ${res.status}: ${await res.text()}`);
+    const data = (await res.json()) as {
+      choices?: { message?: { content?: string | null; tool_calls?: OaToolCall[] }; finish_reason?: string }[];
+    };
+    const msg = data.choices?.[0]?.message ?? {};
+    const toolCalls = msg.tool_calls ?? [];
+    // Send back only content + tool_calls (never reasoning_content: the API rejects it in history).
+    this.messages.push({ role: "assistant", content: msg.content ?? null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) });
+
+    const calls: ToolCall[] = toolCalls.map((c) => {
+      let args: Record<string, unknown> = {};
+      try {
+        args = JSON.parse(c.function.arguments || "{}");
+      } catch {
+        args = { _invalid_json: c.function.arguments }; // the tool returns an error and the model can retry
+      }
+      return { id: c.id, name: c.function.name, args };
+    });
+    return { text: msg.content ?? "", calls, done: calls.length === 0 };
+  }
+
+  addToolResults(results: ToolOutput[]) {
+    for (const r of results) {
+      this.messages.push({ role: "tool", tool_call_id: r.id, content: r.isError ? `ERROR: ${r.text}` : r.text });
+    }
   }
 }
 
