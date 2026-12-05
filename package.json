@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "Ndoba Pay: agent-ready checkout for Georgian sellers with an independent payment Guard (GAIA AI Hackathon 2026, team 7DEX)",
   "scripts": {
-    "dev": "tsx scripts/dev.ts",
+    "dev": "node --env-file-if-exists=.env --import tsx scripts/dev.ts",
     "dev:bank": "tsx services/bank-mock/server.ts",
     "dev:merchant": "tsx services/merchant/server.ts",
     "dev:guard": "tsx services/guard/server.ts",
