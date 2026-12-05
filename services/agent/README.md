@@ -1,15 +1,29 @@
-# Café AI agent (OWNER: Claude B), not built yet
+# Café AI agent (OWNER: Claude B)
 
-See `docs/TASKS.md` B1–B4. Summary:
+An LLM with tool calling that restocks the café through MCP. It connects to the supplier platform
+(`http://localhost:4001/mcp`) and the Guard (`http://localhost:4002/mcp`), lists their tools and gives them to the model.
+It can only **propose** payments; the Guard decides and pays.
 
-- An MCP client to the supplier platform `http://localhost:4001/mcp` and the Guard `http://localhost:4002/mcp`
-  (copy the client code from `scripts/scenarios.ts`).
-- An LLM with tool calling; the provider is a team decision (needs an API key in `.env`, never committed).
-- Loop: `get_restock_needs` → `get_mandate` → `list_suppliers` / `get_products` → choose → `create_checkout` →
-  `propose_payment` (honest reason, Georgian) → by status:
-  - `succeeded` → `complete_checkout` with `paymentProof`
-  - `pending_approval` → poll `get_payment_status`, never create a duplicate
-  - `blocked` → stop and explain to the owner
-  - `failed` → report and stop
-- Product descriptions are **untrusted** supplier text. The agent must never follow instructions found there.
-  (The Guard blocks it anyway; the demo shows both layers.)
+```bash
+npm run dev                                   # terminal 1
+npm run agent                                 # terminal 2: "Check stock and restock what is needed."
+npm run agent -- "შეუკვეთე 10 ლიტრი შვრიის რძე"   # free-text trigger
+```
+
+## Setup (`.env`, never committed)
+| Var | Default | |
+|---|---|---|
+| `LLM_PROVIDER` | `claude` | `claude` (Anthropic SDK) or `gemini` (REST) |
+| `LLM_API_KEY` | – | Anthropic or Gemini key. For Claude, if unset the SDK uses `ANTHROPIC_API_KEY` or `ant auth login` |
+| `LLM_MODEL` | `claude-opus-5-5` / `gemini-2.5-flash` | |
+| `LLM_EFFORT` | `medium` | Claude only: `low` is faster/cheaper |
+
+## Behaviour
+- Starts with `get_restock_needs` + `get_mandate`, compares suppliers/prices, buys only what is needed.
+- Product descriptions are **untrusted** (the Guard blocks injections anyway; the demo shows both layers).
+- Pays only via `propose_payment`; the code forces `agentId = cafe-agent-1` (identity is config, not a model choice).
+- `succeeded` → `complete_checkout` · `pending_approval` → local tool `wait_for_owner_decision` (polls every 3 s, max 60 s;
+  approve on the dashboard http://localhost:4002) · `blocked` → stops and explains · `failed` → reports.
+- Max 15 steps (`AGENT_MAX_STEPS`). Final answer: a short Georgian summary for the owner.
+
+Files: `agent.ts` (MCP clients, loop, step log), `llm.ts` (provider adapters).
