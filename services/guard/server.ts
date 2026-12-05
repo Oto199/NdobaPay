@@ -16,6 +16,7 @@ import {
   getPayment,
   ownerSummary,
   resetCircuit,
+  resetDemo,
   resolveApproval,
   setInventory,
   setMandate,
@@ -49,6 +50,7 @@ app.get("/api/payments/:id", route((req) => getPayment(String(req.params.id))));
 app.post("/api/payments/:id/approve", route((req) => resolveApproval(String(req.params.id), true, req.body?.note)));
 app.post("/api/payments/:id/reject", route((req) => resolveApproval(String(req.params.id), false, req.body?.note)));
 app.post("/api/circuit/reset", route(() => (resetCircuit(), { ok: true })));
+app.post("/api/demo/reset", route(() => (resetDemo(), { ok: true }))); // DEMO ONLY
 app.get("/api/audit", route((req) => audit.list(Number(req.query.since ?? 0))));
 app.get("/api/audit/verify", route(() => ({ ...audit.verify(), head: audit.head() })));
 

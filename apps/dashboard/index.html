@@ -31,7 +31,8 @@
 </style>
 </head>
 <body>
-<header><b>Ndoba Pay</b><span>ნდობა · Owner dashboard (demo)</span><span id="circuit"></span></header>
+<header><b>Ndoba Pay</b><span>ნდობა · Owner dashboard (demo)</span><span id="circuit"></span>
+  <span style="margin-left:auto"><a href="/approve.html" style="color:#9ecbff">📱 phone view</a> <button onclick="resetDemo()">Reset demo</button></span></header>
 <main>
   <section><h2>Restock needs · მარაგი</h2><table id="needs"></table></section>
   <section><h2>Mandate (signed) · მანდატი</h2><div id="mandate"></div></section>
@@ -54,6 +55,10 @@ const pill = (s) => `<span class="pill ${esc(s)}">${esc(s)}</span>`;
 async function act(id, action) {
   await fetch(`/api/payments/${id}/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   load();
+}
+async function resetDemo() {
+  if (!confirm("Reset inventory, payments and circuit breaker to the demo start? (audit log is kept)")) return;
+  await fetch("/api/demo/reset", { method: "POST" }); load();
 }
 async function resetCircuit() { await fetch("/api/circuit/reset", { method: "POST" }); load(); }
 

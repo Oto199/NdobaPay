@@ -28,11 +28,12 @@ const mandateFile = join(config.dataDir, "mandate.json");
 let signedMandate: SignedMandate | null = existsSync(mandateFile) ? JSON.parse(readFileSync(mandateFile, "utf8")) : null;
 
 // Demo café inventory (owner's trusted system). Values in base units.
-export const inventory: InventoryItem[] = [
+const DEMO_INVENTORY: InventoryItem[] = [
   { category: "coffee", label: "Coffee beans", labelKa: "ყავის მარცვალი", unit: "kg", current: 2, reorderPoint: 3, par: 8 },
   { category: "milk", label: "Milk", labelKa: "რძე", unit: "l", current: 10, reorderPoint: 15, par: 40 },
   { category: "cups", label: "Paper cups", labelKa: "ქაღალდის ჭიქები", unit: "pcs", current: 350, reorderPoint: 200, par: 600 },
 ];
+export const inventory: InventoryItem[] = DEMO_INVENTORY.map((i) => ({ ...i }));
 
 const payments = new Map<string, PaymentRecord>();
 const blockedAt: number[] = [];
@@ -130,6 +131,16 @@ export function resetCircuit() {
   circuitReason = "";
   blockedAt.length = 0;
   audit.append("owner", "circuit.reset", {});
+}
+
+/** DEMO ONLY: back to the starting state (inventory, payments, circuit). The audit log is kept: it is append-only. */
+export function resetDemo() {
+  inventory.splice(0, inventory.length, ...DEMO_INVENTORY.map((i) => ({ ...i })));
+  payments.clear();
+  circuitOpen = false;
+  circuitReason = "";
+  blockedAt.length = 0;
+  audit.append("owner", "demo.reset", {});
 }
 
 async function loadContext(proposal: PaymentProposal) {

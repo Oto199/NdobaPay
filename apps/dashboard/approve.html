@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ka">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ndoba Pay · დადასტურება</title>
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; margin: 0; background: #f6f8fa; color: #1f2328; }
+  header { background: #1f2328; color: #fff; padding: 14px 18px; font-weight: 600; }
+  main { padding: 14px; max-width: 520px; margin: 0 auto; }
+  .card { background: #fff; border: 1px solid #d0d7de; border-radius: 14px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 3px #0001; }
+  .amount { font-size: 30px; font-weight: 700; } .sup { color: #57606a; }
+  .reason { margin: 10px 0; padding: 10px; background: #f6f8fa; border-radius: 8px; }
+  .rule { font-size: 14px; color: #9a6700; margin: 4px 0; }
+  .btns { display: flex; gap: 10px; margin-top: 12px; }
+  .btns button { flex: 1; font-size: 18px; padding: 14px; border: 0; border-radius: 10px; color: #fff; cursor: pointer; }
+  .yes { background: #1a7f37; } .no { background: #cf222e; }
+  .empty { text-align: center; color: #57606a; padding: 40px 0; } .done { font-size: 14px; color: #57606a; }
+</style>
+</head>
+<body>
+<header>🔔 Ndoba Pay · აგენტი გთხოვს დადასტურებას</header>
+<main id="list"><div class="empty">იტვირთება…</div></main>
+<script>
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+async function act(id, action) {
+  await fetch(`/api/payments/${id}/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: "from phone" }) });
+  load();
+}
+async function load() {
+  const s = await (await fetch("/api/state")).json();
+  const pending = s.payments.filter((p) => p.status === "pending_approval");
+  const recent = s.payments.filter((p) => p.status !== "pending_approval").slice(0, 3);
+  document.getElementById("list").innerHTML =
+    (pending.length ? pending.map((p) => {
+      const rules = p.decision.hits.filter((h) => h.outcome === "needs_approval");
+      return `<div class="card">
+        <div class="amount">${p.amount} ${esc(p.currency)}</div>
+        <div class="sup">${esc(p.proposal.supplierId)} · ${p.decision.amountGEL}₾</div>
+        <div class="reason">🤖 ${esc(p.proposal.reason)}</div>
+        ${rules.map((h) => `<div class="rule">⚠ ${esc(h.message)}</div>`).join("")}
+        <div class="btns"><button class="yes" onclick="act('${p.id}','approve')">✓ დადასტურება</button>
+        <button class="no" onclick="act('${p.id}','reject')">✕ უარყოფა</button></div></div>`;
+    }).join("") : `<div class="empty">✅ დასადასტურებელი არაფერია</div>`) +
+    recent.map((p) => `<div class="done">${esc(p.status)} · ${p.amount} ${esc(p.currency)} · ${esc(p.proposal.supplierId)}</div>`).join("");
+}
+load();
+setInterval(load, 2000);
+</script>
+</body>
+</html>
