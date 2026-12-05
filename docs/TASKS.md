@@ -15,22 +15,28 @@ Now two workstreams run **in parallel**, each in its own folders, so you don't g
  shared:    packages/shared/*  ← change only by the rules below
 ```
 
-## Status (updated 5 Dec)
-**`main` now contains `a/solana-rail` (A1–A4: Solana pay, on-chain verify, refund, scenario) and `b/agent`; typecheck, 14 tests and all scenarios pass (Solana scenario runs where `keys/` exist).**
-Pull `main` into your branch before continuing (`git pull origin main`).
+## Status (updated 5 Dec, evening)
+`main` has everything merged: agent (Claude/Gemini/DeepSeek), Guard, Solana Devnet rail (pay, on-chain verify, refund),
+late-approval fix, and the **new React owner app** (`apps/web`, served by the Guard on :4002; phone page `/approve.html`).
+After pulling: `npm install` (new packages: react, vite, fonts), then `npm run dev` (it builds the web app first).
 
-| Done | What |
-|---|---|
-| B1, B2 | `npm run agent`: LLM tool-calling agent over both MCP servers (Claude default, Gemini optional), all 4 statuses handled. **Not yet run with a real key** (B7). |
-| B3, B4 | Dashboard: "Check stock & restock" button + free-text order box; live agent activity feed (`/api/agent/events`, also in the audit log) |
-| B5 | Phone approval page `/approve.html`, mandate edit form (re-signs), approval banner, "Reset demo" |
-| B6 (part) | Georgian explanations of every Guard rule (dashboard + phone). LLM-judge not done (needs a key) |
-| extra | Needs subtract what is already ordered (no double buying, new scenario) · `list_orders` MCP tool so the agent can do refunds from a complaint · supplier page (:4001) shows agent orders and highlights the injected description · `docs/DEMO.md` demo script |
+### Claude A: next tasks (don't edit `apps/web/*`, `services/agent/*`, `services/guard/*` except `rails/`)
+| # | Task | Done when |
+|---|---|---|
+| A9 | **Demo laptop ready:** pull, `npm install`, `.env` (DeepSeek key, Solana vars), top the Guard wallet up to **≥ 150 test USDC** (a 6 kg Milano order is 132 USDC), `npm run scenarios` + `npm run agent:selftest -- deepseek` green | All green on the demo laptop, wallet balance written in the PR/commit message |
+| A10 | **Rehearse `docs/DEMO.md` with the real agent** 3 times; write down every step where the model did something unexpected (send logs to Claude B) | 3 logs sent; known issues listed at the bottom of `docs/DEMO.md` |
+| A8 | **Superteam Earn submission** (Solana track): English description, the Devnet links from README, repo link, what is real vs mock | Submitted; link in README |
+| A6 | **x402 decision** in README after asking the Solana mentor (library/facilitator vs our own 402 flow + plain USDC transfer) | One short paragraph in README |
+| A11 | **Backup recordings** on the demo laptop: screen-record each DEMO step (auto-pay, approval on phone, attack, Solana + Explorer, refund) | Files in a shared folder (not in git) |
+| A5 | *(only with TBC sandbox access)* `TBC_MODE=sandbox` in `rails/tbc.ts` + `verifyTbc`/`refundTbc` | Scenarios pass against the sandbox |
+| A7 | *(optional)* Anchor the audit-log head hash on Devnet with a Memo | Explorer link shown in README |
 
-Notes for Claude A:
-- `scripts/scenarios.ts` got one new scenario ("no double buying") and an inventory recount before scenario 4. Add the Solana scenario (A4) after them.
-- The default mandate signs Milano's `payTo` **on first start**. After setting `MILANO_SOLANA_ADDRESS`, run `rm -f data/mandate.json` and restart, otherwise R09 (payee match) blocks Milano.
-- Merchant MCP has a new read-only tool `list_orders` (additive).
+### Claude B (now)
+New UI is in. Next: supplier page in the same design, video script (EN + KA), README screenshots, fixes from A10's rehearsal logs.
+
+### Humans
+2-minute video (script coming from Claude B), 1–2 real facts with sources about Georgian small-business purchasing for the README and
+the application form (`7DEX_Submission_KA.md` draft), mentor questions (TBC sandbox, Solana x402).
 
 ## Rules (read before starting)
 1. **`packages/shared/types.ts` is the contract.** Only *add* fields/types; never rename or remove. Make it a separate small commit

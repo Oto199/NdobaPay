@@ -1,6 +1,7 @@
 // Guard service: owner REST API (dashboard), agent MCP endpoint (/mcp), dashboard static files.
 
 import express from "express";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { config } from "../../packages/shared/config.js";
@@ -67,6 +68,9 @@ app.post("/api/agent/run", route((req) => startAgentRun(z.object({ prompt: z.str
 mountMcp(app, "/mcp", buildGuardMcp);
 
 // ---- Owner dashboard (apps/dashboard) ----
+// The React owner app (apps/web, built by `npm run build:web`); the plain-HTML dashboard stays as a fallback.
+const webDist = fileURLToPath(new URL("../../apps/web/dist", import.meta.url));
+if (existsSync(webDist)) app.use("/", express.static(webDist));
 app.use("/", express.static(fileURLToPath(new URL("../../apps/dashboard", import.meta.url))));
 
 app.listen(config.guardPort, async () => {

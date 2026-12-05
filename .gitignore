@@ -3,3 +3,4 @@ data/
 .env
 *.log
 keys/
+apps/web/dist/
