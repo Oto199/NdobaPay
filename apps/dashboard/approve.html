@@ -21,6 +21,7 @@
 <body>
 <header>🔔 Ndoba Pay · აგენტი გთხოვს დადასტურებას</header>
 <main id="list"><div class="empty">იტვირთება…</div></main>
+<script src="/rules-ka.js"></script>
 <script>
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 async function act(id, action) {
@@ -38,7 +39,7 @@ async function load() {
         <div class="amount">${p.amount} ${esc(p.currency)}</div>
         <div class="sup">${esc(p.proposal.supplierId)} · ${p.decision.amountGEL}₾</div>
         <div class="reason">🤖 ${esc(p.proposal.reason)}</div>
-        ${rules.map((h) => `<div class="rule">⚠ ${esc(h.message)}</div>`).join("")}
+        ${rules.map((h) => `<div class="rule">⚠ ${esc(ruleKa(h.rule) || h.message)}<div style="font-size:12px;color:#57606a">${esc(h.message)}</div></div>`).join("")}
         <div class="btns"><button class="yes" onclick="act('${p.id}','approve')">✓ დადასტურება</button>
         <button class="no" onclick="act('${p.id}','reject')">✕ უარყოფა</button></div></div>`;
     }).join("") : `<div class="empty">✅ დასადასტურებელი არაფერია</div>`) +

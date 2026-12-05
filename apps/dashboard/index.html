@@ -47,6 +47,7 @@
   <section class="wide"><h2>Payments · გადახდები</h2><table id="payments"></table></section>
   <section class="wide"><h2>Audit log · აუდიტი <span id="verify" class="mute"></span></h2><table id="audit"></table></section>
 </main>
+<script src="/rules-ka.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -87,7 +88,7 @@ async function load() {
       return `<tr><td>${p.createdAt.slice(11, 19)}</td><td>${esc(p.proposal.supplierId)}</td><td>${p.amount} ${p.currency}<div class="mute">${p.decision.amountGEL}₾</div></td>
         <td>${pill(p.status)}${p.attempts > 1 ? `<div class="mute">${p.attempts} attempts</div>` : ""}</td>
         <td>${esc(p.proposal.reason)}</td>
-        <td>${failed.length ? failed.map((h) => `${pill(h.outcome)} <b>${esc(h.rule)}</b><div class="mute">${esc(h.message)}</div>`).join("") : `<span class="mute">all ${p.decision.hits.length} checks passed</span>`}${p.error ? `<div class="mute">${esc(p.error)}</div>` : ""}</td>
+        <td>${failed.length ? failed.map((h) => `${pill(h.outcome)} <b>${esc(h.rule)}</b><div>${esc(ruleKa(h.rule))}</div><div class="mute">${esc(h.message)}</div>`).join("") : `<span class="mute">all ${p.decision.hits.length} checks passed</span>`}${p.error ? `<div class="mute">${esc(p.error)}</div>` : ""}</td>
         <td>${btn}</td></tr>`;
     }).join("");
   const a = await (await fetch("/api/audit")).json();
