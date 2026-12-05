@@ -29,7 +29,7 @@ _TODO (team): 1–2 real facts about Georgian small-business purchasing / e-comm
   matches a due rule (no double buying, no extras). **The AI only proposes; the Guard decides; the AI never holds money or keys.** **The AI only proposes; the Guard decides; the AI never holds money or keys.**
 - Unusual cases (over threshold, over budget, above the rule's price, a seller outside the rule, a purchase no rule
   covers) → the **owner approves**. Manipulation → **blocked**.
-- Payments go through a **Georgian bank rail** (TBC-style; mock for now) or **USDC on Solana Devnet** (foreign supplier). Refunds, failures, retries, callbacks and a **hash-chained audit log** are included.
+- Payments go through a **Georgian bank rail** (the **TBC Bank API sandbox**, or our mock bank by default) or **USDC on Solana Devnet** (foreign supplier). Refunds, failures, retries, callbacks and a **hash-chained audit log** are included.
 
 ## Architecture
 ```
@@ -41,7 +41,7 @@ _TODO (team): 1–2 real facts about Georgian small-business purchasing / e-comm
    │                                    │ policy engine (18 checks) · approvals ·      │
    │                                    │ circuit breaker · audit log (hash chain)     │
    │                                    │ ONLY holder of payment credentials ──────────┼──▶ RAILS
-   │                                    └──────────────────────────────────────────────┘    ├ bank (TBC-style, MOCK :4003)
+   │                                    └──────────────────────────────────────────────┘    ├ bank: TBC API sandbox, or MOCK :4003
    │  MCP                                                                                   └ Solana Devnet USDC
    ▼                                                                                              │
  SUPPLIER PLATFORM :4001 (UCP-style)                                                              │
@@ -73,7 +73,7 @@ Components are separate processes. The Guard never trusts the agent's numbers: i
 | Checkout | **UCP-style** tools (`create_checkout`, `complete_checkout`, …) | Same shape as the emerging agentic-commerce standard |
 | Payment request | **x402-style** "402 Payment Required" + `paymentRequirements` | Machine-readable "what to pay, to whom, on which rail" |
 | Authorization | **AP2-style signed mandate** (ed25519 over canonical JSON) | Cryptographic proof of what the owner allowed, including payees |
-| Settlement | Georgian bank rail (TBC-style mock) · **Solana Devnet USDC** | Local rail for Georgian suppliers, stablecoin for foreign ones |
+| Settlement | Georgian bank rail (**TBC Bank API sandbox**, BIS Transfers; mock bank by default) · **Solana Devnet USDC** | Local rail for Georgian suppliers, stablecoin for foreign ones |
 
 ## Security model: Guard rules
 | Rule | Outcome |
@@ -107,7 +107,8 @@ The owner can approve `needs_approval` rules, never `blocked` ones (the Guard re
 | Real | Mock / simulated |
 |---|---|
 | MCP servers, UCP-style checkout, 402 flow | Sellers, products, the demo purchase rules (milk, coffee, cups) |
-| Guard policy engine, ed25519 mandates, audit hash chain | **Bank rail = MOCK "TBC-style" bank** (`services/bank-mock`), until TBC sandbox access |
+| Guard policy engine, ed25519 mandates, audit hash chain | **Bank rail by default = MOCK bank** (`services/bank-mock`); with `TBC_CLIENT_ID`/`SECRET` it uses the **real TBC Bank API sandbox** (see below) |
+| **TBC Bank API sandbox** (BIS Transfers): OAuth token, transfer, lookup by our id, status; checked with `npm run tbc:check` | The TBC sandbox itself is mocked by TBC: no real money, only TBC's two test accounts, so the seller's (invented) account goes in the transfer text. The seller confirms only the transfer **status** with TBC (the sandbox returns nothing more); a live seller would also match amount and reference in its own account movements. Non-sandbox URLs are refused unless `TBC_ALLOW_LIVE=1` |
 | **Solana Devnet USDC payments**: Guard pays with a memo (checkout id), the supplier verifies on-chain (mint, recipient, amount, memo, no reuse) and refunds from its own wallet | Owner's signing key lives on the demo server (production: owner's device/passkey) |
 | AI agent with LLM tool calling (`services/agent`, Claude or Gemini) | Delivery events (`/api/orders/:id/deliver`) |
 
@@ -117,7 +118,7 @@ The owner can approve `needs_approval` rules, never `blocked` ones (the Guard re
 - **The Guard holds the payment credentials** (custodial). It's simpler and works for bank rails; an on-chain spending-limit program would remove that trust for the Solana rail (roadmap).
 - **The owner API has no login in the demo** (it runs on localhost; the phone page is on the same Wi-Fi). In production the
   owner approves from an authenticated device (passkey), and the agent's activity feed would need the agent's own credential.
-- **A mock bank** lets us demo declines, timeouts and refunds deterministically; it's swapped for the TBC sandbox behind the same interface.
+- **A mock bank** lets us demo declines, timeouts and refunds deterministically; the real TBC sandbox runs behind the same interface (`TBC_RAIL=mock` forces the mock, e.g. for the timeout scenario).
 
 ## Scaling
 Services are stateless apart from their stores (swap in-memory maps for Postgres); the Guard is per-business (one mandate key per owner); suppliers onboard by exposing the same MCP tools; new rails plug into the `PaymentRail` interface.

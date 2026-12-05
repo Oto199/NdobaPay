@@ -5,7 +5,7 @@
 //  - otherwise (or TBC_RAIL=mock) → our MOCK bank (services/bank-mock), as before.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { config } from "../../../packages/shared/config.js";
 import { BisClient, BisError, bisCredsFromEnv, SANDBOX_PAYEE, SANDBOX_PAYER } from "../../../packages/shared/tbc-bis.js";
 import type { PaymentRail, PayRequest, PayResult } from "./types.js";
@@ -24,7 +24,7 @@ export function tbcApiClient(): BisClient | undefined {
 
 // ---------- idempotency store: saved BEFORE the order is sent, so a crash/timeout can never pay twice ----------
 type Attempt = { state: "sending" | "created"; transferId?: string; at: string };
-const STORE = process.env.TBC_IDEMPOTENCY_FILE || "data/tbc-transfers.json";
+const STORE = process.env.TBC_IDEMPOTENCY_FILE || join(config.dataDir, "tbc-transfers.json");
 const loadStore = (): Record<string, Attempt> => (existsSync(STORE) ? JSON.parse(readFileSync(STORE, "utf8")) : {});
 function saveAttempt(key: string, a: Attempt) {
   const all = loadStore();

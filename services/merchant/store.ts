@@ -52,10 +52,10 @@ export function getSupplier(id: string): Supplier {
 
 // ---------- product links (G2) ----------
 
-/** Public base URL of the seller platform (what owners see and paste). Read at call time. */
 // Seller side uses the TBC API (sandbox) when credentials are set; otherwise the mock bank.
 const tbcApiOn = () => process.env.TBC_RAIL !== "mock" && !!(bisCredsFromEnv("MERCHANT_TBC") ?? bisCredsFromEnv("TBC"));
 
+/** Public base URL of the seller platform (what owners see and paste). Read at call time. */
 export const publicBaseUrl = () => (process.env.MERCHANT_PUBLIC_URL || config.merchantUrl).replace(/\/+$/, "");
 export const productUrl = (id: string) => `${publicBaseUrl()}/p/${encodeURIComponent(id)}`;
 /** A copy of the product with its public link (the stored object stays as it is: stock changes apply to it). */

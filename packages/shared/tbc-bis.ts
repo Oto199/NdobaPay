@@ -129,8 +129,13 @@ export class BisClient {
     return r;
   }
 
-  /** Creates one transfer order. Returns the bank's transfer id. */
+  /** Creates one transfer order. Returns the bank's transfer id.
+   *  Sandbox only: the hackathon forbids real money, so any other bank URL (except a local test fake) is refused
+   *  unless TBC_ALLOW_LIVE=1. */
   async createTransfer(o: TransferOrder): Promise<string> {
+    const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(this.baseUrl); // a local fake (tests) moves no money
+    if (!this.isSandbox && !local && process.env.TBC_ALLOW_LIVE !== "1")
+      throw new BisError(`refusing to send a transfer to ${this.baseUrl}: not the TBC sandbox (set TBC_ALLOW_LIVE=1 only for a real deployment)`, 403, "LIVE_REFUSED");
     const order = {
       transferType: "TransferWithinBank",
       transferExternalId: o.externalId,

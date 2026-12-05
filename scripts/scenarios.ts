@@ -105,7 +105,14 @@ async function main() {
   }
 
   // 4. Bank charges but times out -> Guard retries with the same idempotency key -> exactly one charge.
-  {
+  //    Needs the mock bank's fault injection. With the real TBC sandbox on, the purchase still runs (later scenarios
+  //    need it) but the timeout check is skipped.
+  const probe = await call(shop, "create_checkout", { supplierId: "sup_village_dairy", items: [{ productId: "p_milk_1l", quantity: 1 }] });
+  if (probe.paymentRequirements?.network === "tbc-sandbox") {
+    await dueNow("rule_milk");
+    const { pay } = await buy(shop, guard, "sup_village_dairy", "p_milk_1l", 10, "Milk rule brought forward by the owner: first 10 bottles.", "rule_milk");
+    console.log(`⏭  timeout → retry: skipped (needs the mock bank's fault injection; run with TBC_RAIL=mock). TBC payment ${pay.status}`);
+  } else {
     await dueNow("rule_milk"); // owner: "buy the milk now"
     await http(`${config.bankUrl}/admin/fail-next`, { body: { mode: "timeout_after_commit" } });
     const before = (await http<any[]>(`${config.bankUrl}/admin/payments`)).length;
