@@ -2,7 +2,7 @@
 **Agent-ready checkout for Georgian sellers, with an independent Guard between AI agents and money.**
 GAIA National AI Hackathon 2026 · Team **7DEX** · Directions **01 Mandates & Human Control** + **03 Agent-Ready Georgian Merchant**, with **02 Security** and basic **05 Post-purchase**.
 
-> 🎥 2-minute video: _TODO_ · Solana Devnet transactions: _TODO_
+> 🎥 2-minute video: _TODO_ · Solana Devnet: [Guard → Milano USDC payment with memo](https://explorer.solana.com/tx/3PL1WX1rvUnKiyNuMgPHwcxSgZzJM9mYAZCYwzJaWoS5QAfonN6cu5j4QgeVt5DyeJzzicAe9eHnZvLs4H53YLVC?cluster=devnet) _(more links from `npm run scenarios`: payment, refund)_
 
 ---
 
@@ -48,6 +48,14 @@ Components are separate processes. The Guard never trusts the agent's numbers: i
 4. Guard pays via the rail (idempotency key, retries) → returns `paymentProof`.
 5. Agent `complete_checkout` with the proof → the supplier **verifies with the rail itself** → order.
 
+### Solana rail (foreign supplier, USDC on Devnet)
+- The Guard's wallet pays `paymentRequirements.amount` USDC to the supplier's address, with a **Memo = checkout id**.
+  Retries reuse the same signature (idempotency store), so a timeout never pays twice.
+- The supplier **verifies on-chain itself**: transaction confirmed, no error, memo equals this checkout, the supplier's
+  USDC balance grew by exactly the checkout total. A signature can't be reused for another checkout.
+- Refunds: the supplier's own wallet sends the USDC back to the token account the payment came from (memo `refund:<tx>`).
+- Run `npm run solana:setup` once (Devnet keypairs in `keys/`, git-ignored), then the Solana scenario runs in `npm run scenarios`.
+
 ## Standards & protocols
 | Layer | What we use | Why |
 |---|---|---|
@@ -89,7 +97,7 @@ The owner can approve `needs_approval` rules, never `blocked` ones (the Guard re
 |---|---|
 | MCP servers, UCP-style checkout, 402 flow | Suppliers, products, café inventory (demo data) |
 | Guard policy engine, ed25519 mandates, audit hash chain | **Bank rail = MOCK "TBC-style" bank** (`services/bank-mock`), until TBC sandbox access |
-| Solana Devnet USDC payments _(in progress)_ | Owner's signing key lives on the demo server (production: owner's device/passkey) |
+| **Solana Devnet USDC payments**: Guard pays with a memo (checkout id), the supplier verifies on-chain (mint, recipient, amount, memo, no reuse) and refunds from its own wallet | Owner's signing key lives on the demo server (production: owner's device/passkey) |
 | AI agent with LLM tool calling (`services/agent`, Claude or Gemini) | Delivery events (`/api/orders/:id/deliver`) |
 
 ## Trade-offs

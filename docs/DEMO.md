@@ -2,7 +2,7 @@
 
 Setup before recording:
 ```bash
-rm -rf data            # fresh start (new mandate, empty audit log)
+rm -f data/mandate.json data/audit.jsonl   # fresh mandate + empty audit log; keeps keys and Solana idempotency stores
 npm run dev            # terminal 1
 ```
 Open: dashboard http://localhost:4002 (laptop) · phone page http://<laptop-ip>:4002/approve.html (phone, same Wi-Fi).
@@ -27,5 +27,5 @@ injection, timeout + retry, new supplier, refund, audit) without the LLM in ~5 s
 Things that can go wrong:
 - **Agent run fails immediately** → no/invalid `LLM_API_KEY`; the feed shows the error.
 - **"Spending frozen"** (circuit breaker) after several injection tests → click **Reset** next to it, or **Reset demo**.
-- **Milano payTo shows `SET_MILANO_SOLANA_ADDRESS`** → set `MILANO_SOLANA_ADDRESS` in `.env`, then `rm -rf data` and restart
+- **Milano payTo shows `SET_MILANO_SOLANA_ADDRESS`** → set `MILANO_SOLANA_ADDRESS` in `.env`, then `rm -f data/mandate.json` and restart (deleting all of `data/` also works but makes a new owner key)
   (the default mandate signs the payee address on first start).

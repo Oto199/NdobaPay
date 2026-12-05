@@ -15,8 +15,8 @@ Now two workstreams run **in parallel**, each in its own folders, so you don't g
  shared:    packages/shared/*  ← change only by the rules below
 ```
 
-## Status (updated 5 Dec, ~17:20)
-**`main` now contains `a/solana-rail` (A1+A2) and `b/agent` merged; typecheck, 14 tests and 9/9 scenarios pass.**
+## Status (updated 5 Dec)
+**`main` now contains `a/solana-rail` (A1–A4: Solana pay, on-chain verify, refund, scenario) and `b/agent`; typecheck, 14 tests and all scenarios pass (Solana scenario runs where `keys/` exist).**
 Pull `main` into your branch before continuing (`git pull origin main`).
 
 | Done | What |
@@ -29,7 +29,7 @@ Pull `main` into your branch before continuing (`git pull origin main`).
 
 Notes for Claude A:
 - `scripts/scenarios.ts` got one new scenario ("no double buying") and an inventory recount before scenario 4. Add the Solana scenario (A4) after them.
-- The default mandate signs Milano's `payTo` **on first start**. After setting `MILANO_SOLANA_ADDRESS`, run `rm -rf data` and restart, otherwise R09 (payee match) blocks Milano.
+- The default mandate signs Milano's `payTo` **on first start**. After setting `MILANO_SOLANA_ADDRESS`, run `rm -f data/mandate.json` and restart, otherwise R09 (payee match) blocks Milano.
 - Merchant MCP has a new read-only tool `list_orders` (additive).
 
 ## Rules (read before starting)
