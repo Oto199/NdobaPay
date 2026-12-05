@@ -56,6 +56,12 @@ export function startAgentRun(prompt?: string): Run {
     last = run;
     current = undefined;
   });
+  // A stuck run (e.g. LLM API hanging) must not block the dashboard forever.
+  const killer = setTimeout(() => {
+    addAgentEvent({ runId: run.runId, kind: "error", text: "agent run timed out after 5 minutes and was stopped" });
+    child.kill();
+  }, 5 * 60_000);
+  child.on("exit", () => clearTimeout(killer));
   current = { run, child };
   audit.append("owner", "agent.run_requested", { runId: run.runId, prompt: run.prompt });
   return run;
