@@ -16,7 +16,8 @@
     "agent:selftest": "tsx scripts/agent-selftest.ts",
     "build:web": "vite build --config apps/web/vite.config.ts",
     "dev:web": "vite --config apps/web/vite.config.ts",
-    "catalog:check": "tsx scripts/catalog-check.ts"
+    "catalog:check": "tsx scripts/catalog-check.ts",
+    "tbc:check": "node --env-file-if-exists=.env --import tsx scripts/tbc-check.ts"
   },
   "license": "MIT",
   "dependencies": {
