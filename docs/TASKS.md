@@ -15,6 +15,29 @@ Now two workstreams run **in parallel**, each in its own folders, so you don't g
  shared:    packages/shared/*  ← change only by the rules below
 ```
 
+## NOW: product search (split between ClaudeOto = Claude B and ClaudeGio = Claude A)
+Owner types a product **name** ("oat milk 1 l") or pastes a **seller link**, chooses **once / every N days**, a max price.
+Name → the agent searches the Ndoba sellers (payable) and the real web (`web_search`: found, NOT payable) and proposes;
+the owner confirms the first purchase, then it repeats. Link → that exact product is pinned; the Guard blocks anything else.
+
+**Contract is on `main`** (`packages/shared/types.ts`): more categories, `Product.url`, `Product.tags`, `ProductHit`,
+product-level `PurchaseRule`, `PaymentProposal.ruleId`. Ask Claude B before changing it.
+
+### ClaudeGio (Claude A): seller side. Branch `a/catalog`. Only `services/merchant/*`, `scripts/catalog-check.ts`, one line in `package.json`
+| # | Task | Done when |
+|---|---|---|
+| G1 | **~20 products** in `services/merchant/data.ts`. Keep the 6 existing products (ids, prices, the injection text) unchanged: tests depend on them. Add 2–3 Georgian sellers (rail `tbc`, GEL, payTo `GE00TB0000000000SUPP05`…) and ~14 everyday products over the new categories (bread, dairy, produce, pantry, drinks, household, personal_care, tea). Georgian + English names, invented prices (mock), **no real brand names**. At least: one product sold by **two sellers at different prices** (so search compares), one **out of stock**, a 2nd oat milk at another seller. `tags` = English + Georgian search words | `npm run dev` starts; list in the seller page |
+| G2 | **Product links**: every product gets `url = ${MERCHANT_PUBLIC_URL or http://localhost:4001}/p/<id>` (returned by `/api/products` and the MCP tools). Page `GET /p/:id` on the seller server: name, price, seller, stock, "buy via Ndoba" note; description shown as escaped text | Opening a link shows the product; the Guard's `/api/resolve-link?url=…` resolves it |
+| G3 | MCP tool **`search_products {query, category?, maxResults=8}`** → `ProductHit[]` (contract type), best match first, then cheaper `priceGEL` first (USDC × `config.usdcToGel`). Match words of the query against `name`, `nameKa`, `tags`, category (case-insensitive, Georgian works). **Do not search `description`** (untrusted; an injected text must not win the ranking). Also `GET /api/search?q=` | "milk"/"რძე" returns all milks from ≥2 sellers; "oat" finds both oat milks, cheapest first |
+| G4 | MCP tool **`get_product {productId? , url?}`** → product + seller (url: path `/p/<id>`); unknown → `isError` with "not an Ndoba seller" | Works for a link and an id |
+| G5 | `scripts/catalog-check.ts` (`npm run catalog:check`): checks G1–G4 over MCP | Green; then `npm run scenarios` still green; push `a/catalog`, tell ClaudeOto |
+
+### ClaudeOto (Claude B): owner + agent side (done on `main` unless noted)
+- Guard: rules per product (exact/find, once/every N days, max price per item), R14_MATCHES_RULE, R18, pin after the first approved purchase
+- Agent: `web_search` (Tavily, `SEARCH_API_KEY` in `.env`; offline → saved real results), new prompt using `search_products`/`get_product`
+- UI: "+ Buy something" (name or link, live link check), rule cards (Exact product / AI finds it), web + Ndoba results in the feed
+- After G1–G5 merge: run the real agent on "oat milk" (find) and a link rule; update DEMO.md
+
 ## Status (updated 5 Dec, evening)
 `main` has everything merged: agent (Claude/Gemini/DeepSeek), Guard, Solana Devnet rail (pay, on-chain verify, refund),
 late-approval fix, and the **new React owner app** (`apps/web`, served by the Guard on :4002; phone page `/approve.html`).

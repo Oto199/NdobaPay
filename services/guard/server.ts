@@ -54,6 +54,7 @@ app.get("/api/state", route(() => ownerSummary()));
 app.get("/api/mandate", route(() => getMandate()));
 // Supplier directory for the mandate form (read from the supplier platform; payees are signed into the mandate).
 app.get("/api/suppliers", route(() => http(`${config.merchantUrl}/api/suppliers`)));
+app.get("/api/products", route(() => http(`${config.merchantUrl}/api/products`))); // names and links for the rule cards
 app.post("/api/mandate", route((req) => setMandate(Mandate.omit({ id: true }).parse(req.body))));
 // Purchase rules: what the agent may buy repeatedly (what, how much, how often, max price, from whom).
 app.get("/api/rules", route(() => rules.map(ruleView)));

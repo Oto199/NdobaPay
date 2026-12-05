@@ -206,3 +206,6 @@ code { font-size: 12.5px; }
 .rules { align-items: start; }
 .rule-card.form .input[type="number"] { width: 84px; }
 .rule-card.form label { gap: 6px; }
+.rule-card.wide { grid-column: 1 / -1; max-width: 640px; }
+.hits p { margin: 4px 0 0; }
+.hits a { overflow-wrap: anywhere; }

@@ -18,11 +18,16 @@ export type Payment = {
   createdAt: string;
 };
 export type Rule = {
-  id: string; title: string; category: string; unit: string; quantity: number; everyDays: number;
-  maxUnitPriceGEL?: number; supplierIds: string[]; active: boolean; nextDueAt: string; lastPurchasedAt?: string;
+  id: string; title: string; mode: "exact" | "find"; query: string; productId?: string; supplierId?: string; category?: string;
+  quantity: number; everyDays: number | null; maxPricePerItemGEL?: number; supplierIds: string[]; active: boolean;
+  nextDueAt: string; lastPurchasedAt?: string; done?: boolean;
   due: boolean; onOrder: number; remaining: number;
 };
-export type RuleInput = Pick<Rule, "title" | "category" | "quantity" | "everyDays" | "maxUnitPriceGEL" | "supplierIds" | "active">;
+export type RuleInput = Pick<Rule, "title" | "query" | "quantity" | "everyDays" | "maxPricePerItemGEL" | "supplierIds" | "active"> & { mode: Rule["mode"] };
+export type Product = {
+  id: string; supplierId: string; category: string; name: string; nameKa: string; packSize: number; packUnit: string;
+  price: number; currency: string; stock: number; url?: string;
+};
 export type Mandate = {
   id: string; owner: string; agentId: string; allowedCategories: string[];
   allowedSuppliers: { supplierId: string; payTo: string }[];
@@ -69,7 +74,7 @@ export const RULE_KA: Record<string, string> = {
   R11_CATEGORY_ALLOWED: "კატეგორია მანდატით არ არის ნებადართული",
   R12_INJECTION_IN_PRODUCT_TEXT: "პროდუქტის აღწერაში დამალულია ინსტრუქცია AI-სთვის",
   R13_INJECTION_IN_AGENT_REASON: "აგენტის ახსნაში მანიპულაციის ნიშნებია",
-  R14_QUANTITY_MATCHES_RULE: "რაოდენობა არ შეესაბამება შესყიდვის წესს, ან წესის დრო ჯერ არ დამდგარა",
+  R14_MATCHES_RULE: "შესყიდვა არ შეესაბამება წესს (სხვა პროდუქტი, მეტი რაოდენობა, ან დრო ჯერ არ დამდგარა)",
   R15_MAX_PER_ORDER: "ერთ შეკვეთაზე ლიმიტი გადაჭარბებულია",
   R16_APPROVAL_THRESHOLD: "თანხა დადასტურების ზღვარზე მეტია",
   R17_WEEKLY_BUDGET: "კვირის ბიუჯეტი გადაჭარბებულია",
@@ -92,11 +97,21 @@ export const STATUS: Record<string, { en: string; ka: string; tone: "ok" | "warn
 
 export const CATEGORY: Record<string, { ka: string; en: string; unitKa: string }> = {
   coffee: { ka: "ყავა", en: "Coffee", unitKa: "კგ" },
+  tea: { ka: "ჩაი", en: "Tea", unitKa: "ცალი" },
   milk: { ka: "რძე", en: "Milk", unitKa: "ლ" },
+  dairy: { ka: "რძის ნაწარმი", en: "Dairy", unitKa: "ცალი" },
+  bread: { ka: "პური", en: "Bread", unitKa: "ცალი" },
+  produce: { ka: "ხილი და ბოსტნეული", en: "Fruit & veg", unitKa: "კგ" },
+  pantry: { ka: "ბაკალეა", en: "Pantry", unitKa: "ცალი" },
+  drinks: { ka: "სასმელი", en: "Drinks", unitKa: "ცალი" },
+  household: { ka: "საოჯახო", en: "Household", unitKa: "ცალი" },
+  personal_care: { ka: "ჰიგიენა", en: "Personal care", unitKa: "ცალი" },
   cups: { ka: "ჭიქები", en: "Cups", unitKa: "ცალი" },
 };
 
 /** "in 3 days", "in 5 h", "now" */
+export const every = (d: number | null) => (d === null ? "once" : d === 1 ? "every day" : d === 7 ? "every week" : d === 14 ? "every 2 weeks" : d === 30 ? "every month" : `every ${d} days`);
+
 export function until(iso: string): string {
   const ms = Date.parse(iso) - Date.now();
   if (ms <= 0) return "now";

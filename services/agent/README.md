@@ -30,3 +30,9 @@ conversation: it checks the plumbing (tool routing, Guard, owner-approval wait, 
 - Max 15 steps (`AGENT_MAX_STEPS`). Final answer: a short Georgian summary for the owner.
 
 Files: `agent.ts` (MCP clients, loop, step log), `llm.ts` (provider adapters).
+
+## Web search (find, never pay)
+`web_search` searches the open web (Tavily, `SEARCH_API_KEY` in `.env`, free tier) so the agent can tell the owner what a
+product costs elsewhere. Results are marked `payable: false`, scanned for injection text, and at most 2 searches run per
+agent run. Live answers are saved to `data/web-cache.json`; without a key or internet the agent gets the saved results of
+the most similar earlier real search, labelled with their date, never invented ones.

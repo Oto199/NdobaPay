@@ -16,10 +16,13 @@ purchases, but:
 _TODO (team): 1–2 real facts about Georgian small-business purchasing / e-commerce._
 
 ## The solution
-- The owner sets **purchase rules** once: **what**, **how much**, **how often**, **at what price** (max per unit) and
-  **from whom**, e.g. "30 l milk every 7 days, max 5 ₾/l, from Village Dairy". Above them sits a **signed mandate**
+- The owner says **what** to buy: a product **name** ("oat milk 1 l": the agent searches the sellers and proposes; the
+  owner confirms the first purchase) or a seller's product **link** (that exact product is pinned), **how many**,
+  **once or every N days**, and a **max price per item**. Above them sits a **signed mandate**
   (AP2-style): allowed sellers and their payees, per-order cap, approval threshold, weekly budget.
 - When a rule comes due, the **AI agent** repeats the purchase: it compares sellers, checks out, and explains its choice.
+  It can also **search the real web** to show what a product costs elsewhere: found, never paid there (only sellers
+  connected to Ndoba can be paid).
   With **autopilot** on, the Guard starts the agent by itself; the owner can also press **Buy now** or give a free-text task.
 - Sellers get an **agent-ready MCP checkout** (UCP-style): catalog → checkout → "402 Payment Required" → pay → order.
 - An independent **Guard** checks every payment *before* it happens (18 deterministic checks), including that the order
@@ -81,10 +84,10 @@ Components are separate processes. The Guard never trusts the agent's numbers: i
 | R09 **payee matches the signed mandate** (anti payee-swap) · R11 category allowed | blocked |
 | R10 supplier not in the mandate | needs approval |
 | R12 **prompt injection in supplier text** · R13 manipulation patterns in the agent's reason | blocked |
-| R14 quantity vs **what the due purchase rule allows** (>2× blocked, >1.25× or nothing due: approval). After a purchase the rule is not due again for `everyDays`, so the same thing can't be bought twice | blocked / approval |
+| R14 the order matches the **owner's rule**: the pinned product and seller (else blocked), the rule is due (bought this cycle: blocked), item count (more: approval, >2×: blocked); a "find" rule's first purchase or a purchase with no rule: owner approves | blocked / approval |
 | R15 hard cap per order | blocked |
 | R16 approval threshold · R17 weekly budget | needs approval |
-| R18 the rule's own terms: unit price above the rule's maximum, or a seller outside the rule's list | needs approval |
+| R18 the rule's own terms: price per item above the rule's maximum, or a seller outside the rule's preferred list | needs approval |
 
 The owner can approve `needs_approval` rules, never `blocked` ones (the Guard re-checks on approval).
 
@@ -110,7 +113,7 @@ The owner can approve `needs_approval` rules, never `blocked` ones (the Guard re
 
 ## Trade-offs
 - **Rule-based injection detection** is predictable but can miss novel phrasing. That's why it's layered with checks the attacker can't talk around: amount, payee, quantity vs the rule, limits.
-- **Rules are per category** (one milk rule, one coffee rule…), so the Guard can match an order to exactly one rule. Product-level rules are the next step.
+- **Web search finds, Ndoba pays.** Open-web shops have no agent checkout and paying them would need a real card, so web results are shown for comparison only.
 - **The Guard holds the payment credentials** (custodial). It's simpler and works for bank rails; an on-chain spending-limit program would remove that trust for the Solana rail (roadmap).
 - **The owner API has no login in the demo** (it runs on localhost; the phone page is on the same Wi-Fi). In production the
   owner approves from an authenticated device (passkey), and the agent's activity feed would need the agent's own credential.
