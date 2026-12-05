@@ -60,7 +60,9 @@ How to work:
    call request_refund with a clear reason; do not buy anything in that case unless asked.
 8. Your final answer is a short summary in Georgian for the owner: what was bought and paid, what is waiting
    for approval, what was blocked or failed and why, what you found on the web (not payable), and when the next
-   purchases are due. No markdown tables.`;
+   purchases are due. No markdown tables. Write natural, simple Georgian. If you bought nothing (for example the owner
+   only asked you to search), say it plainly: "არაფერი მიყიდია, როგორც მთხოვეთ, მხოლოდ მოვძებნე." Never write that
+   you cannot buy when you simply did not.`;
 
 // Local tool (runs in this process, not on an MCP server): polling the Guard while the owner decides.
 const WAIT_TOOL: ToolDef = {

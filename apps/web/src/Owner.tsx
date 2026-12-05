@@ -250,6 +250,7 @@ function WebResults({ r }: { r: WebOut }) {
     <div className="hits">
       <code>web_search</code> <span className="pill info">{r.source === "cached real results" ? `saved real results · ${r.fetchedAt?.slice(0, 10)}` : r.source}</span>{" "}
       <span className="pill warn">found, not payable</span>
+      <p className="mute small">Real web results, shown for comparison. These shops are not connected to Ndoba or affiliated with us; nothing is paid there.</p>
       {r.results.length === 0 && <p className="mute small">no results</p>}
       {r.results.slice(0, 4).map((x) => (
         <p key={x.url} className="small">

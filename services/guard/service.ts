@@ -168,7 +168,22 @@ export function ruleView(r: PurchaseRule) {
 
 type ProductLite = { id: string; supplierId: string; category: PurchaseRule["category"]; name: string; nameKa: string; price: number; currency: string; url?: string };
 
-/** A link to a product page on the Ndoba seller platform → that product. Any other link: not a connected seller. */
+/** Hosts our product links can carry: the seller platform's public URL and its internal URL (same rule as the seller's get_product). */
+function sellerHosts(): Set<string> {
+  const hosts = new Set<string>();
+  for (const u of [process.env.MERCHANT_PUBLIC_URL, config.merchantUrl]) {
+    if (!u) continue;
+    try {
+      const h = new URL(u);
+      hosts.add(h.host);
+      if (h.hostname === "localhost") hosts.add(`127.0.0.1${h.port ? `:${h.port}` : ""}`);
+      if (h.hostname === "127.0.0.1") hosts.add(`localhost${h.port ? `:${h.port}` : ""}`);
+    } catch {}
+  }
+  return hosts;
+}
+
+/** A link to a product page on the Ndoba seller platform → that product. Any other host: not a connected seller. */
 export async function resolveLink(link: string): Promise<ProductLite> {
   let url: URL;
   try {
@@ -176,10 +191,12 @@ export async function resolveLink(link: string): Promise<ProductLite> {
   } catch {
     throw new GuardError(400, "not a link");
   }
-  const id = url.pathname.match(/\/p\/([\w-]+)\/?$/)?.[1];
-  const products = id ? await http<ProductLite[]>(`${config.merchantUrl}/api/products`) : [];
+  const notNdoba = `${url.host} is not a seller connected to Ndoba, so the agent can't pay there. Describe the product in words instead and the agent will search.`;
+  const id = url.pathname.match(/^\/p\/([\w-]+)\/?$/)?.[1];
+  if (!id || !sellerHosts().has(url.host)) throw new GuardError(404, notNdoba);
+  const products = await http<ProductLite[]>(`${config.merchantUrl}/api/products`);
   const product = products.find((p) => p.id === id);
-  if (!product) throw new GuardError(404, `${url.host} is not a seller connected to Ndoba, so the agent can't pay there. Describe the product in words instead and the agent will search.`);
+  if (!product) throw new GuardError(404, notNdoba);
   return product;
 }
 
