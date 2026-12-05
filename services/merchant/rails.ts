@@ -13,6 +13,7 @@ import {
 import bs58 from "bs58";
 import { config } from "../../packages/shared/config.js";
 import { http } from "../../packages/shared/http.js";
+import { BisClient, bisCredsFromEnv, SANDBOX_PAYEE, SANDBOX_PAYER } from "../../packages/shared/tbc-bis.js";
 import type { Checkout, PaymentProof, Supplier } from "../../packages/shared/types.js";
 
 export type VerifyResult = { ok: true } | { ok: false; reason: string };
@@ -26,8 +27,55 @@ type BankPayment = {
   reference: string;
 };
 
+// ---------- TBC Bank API (BIS) ----------
+// The seller asks the bank itself, with ITS OWN credentials (MERCHANT_TBC_CLIENT_ID/SECRET; for the demo it may
+// fall back to the same sandbox app as the Guard: TBC_CLIENT_ID/SECRET).
+const TBC_TX_PREFIX = "tbcbis:";
+let sellerBank: BisClient | undefined;
+function sellerTbc(): BisClient | undefined {
+  const creds = bisCredsFromEnv("MERCHANT_TBC") ?? bisCredsFromEnv("TBC");
+  if (!creds) return undefined;
+  return (sellerBank ??= new BisClient(creds));
+}
+
+async function verifyTbcApi(proof: PaymentProof): Promise<VerifyResult> {
+  const api = sellerTbc();
+  if (!api) return { ok: false, reason: "TBC API payment, but this seller has no TBC API credentials to verify it" };
+  try {
+    const st = await api.transferStatus(proof.txRef.slice(TBC_TX_PREFIX.length));
+    if (st.state !== "done") return { ok: false, reason: `TBC transfer status is ${st.bankStatus}` };
+    // LIMIT: the status endpoint returns only the status. A live seller would also match amount + reference in
+    // its own account movements (BIS Accounts API); TBC's mocked sandbox has only fixed demo movements.
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: `could not verify with TBC: ${(e as Error).message}` };
+  }
+}
+
+async function refundTbcApi(txRef: string, amount: number): Promise<RefundResult> {
+  const api = sellerTbc();
+  if (!api) return { ok: false, reason: "no TBC API credentials for refunds" };
+  const transferId = txRef.slice(TBC_TX_PREFIX.length);
+  try {
+    // BIS has no "refund": the seller sends the money back with a new transfer (sandbox: between TBC's test accounts).
+    const st = await api.payOnce({
+      externalId: `refund_${transferId}`,
+      debitAccount: api.isSandbox ? SANDBOX_PAYEE : process.env.MERCHANT_TBC_ACCOUNT || SANDBOX_PAYEE,
+      creditAccount: api.isSandbox ? SANDBOX_PAYER : process.env.MERCHANT_TBC_REFUND_TO || config.cafeBankAccount,
+      amount,
+      currency: "GEL",
+      description: `Ndoba refund ${transferId}`,
+    });
+    if (st.state === "failed") return { ok: false, reason: `TBC refund transfer ${st.bankStatus}${st.reason ? `: ${st.reason}` : ""}` };
+    return { ok: true, refundTxRef: `${TBC_TX_PREFIX}${st.transferId}` };
+  } catch (e) {
+    return { ok: false, reason: (e as Error).message };
+  }
+}
+
 async function verifyTbc(proof: PaymentProof, checkout: Checkout): Promise<VerifyResult> {
-  // MOCK bank. With TBC sandbox access, replace this call with the sandbox "get payment" endpoint.
+  if (proof.txRef.startsWith(TBC_TX_PREFIX)) return verifyTbcApi(proof);
+  // MOCK bank.
   try {
     const p = await http<BankPayment>(`${config.bankUrl}/v1/payments/${encodeURIComponent(proof.txRef)}`);
     if (p.status !== "succeeded") return { ok: false, reason: `bank payment status is ${p.status}` };
@@ -123,6 +171,7 @@ async function waitForRefund(a: RefundAttempt): Promise<"confirmed" | "expired">
   }
 }
 async function refundTbc(txRef: string, amount: number): Promise<RefundResult> {
+  if (txRef.startsWith(TBC_TX_PREFIX)) return refundTbcApi(txRef, amount);
   try {
     await http(`${config.bankUrl}/v1/payments/${encodeURIComponent(txRef)}/refund`, { body: { amount } });
     return { ok: true, refundTxRef: txRef };

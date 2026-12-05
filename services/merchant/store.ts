@@ -15,6 +15,7 @@ import type {
 } from "../../packages/shared/types.js";
 import { products, suppliers } from "./data.js";
 import { refundPayment, verifyPayment } from "./rails.js";
+import { bisCredsFromEnv } from "../../packages/shared/tbc-bis.js";
 
 const USDC_DEVNET_MINT = process.env.USDC_DEVNET_MINT ?? "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
 const CHECKOUT_TTL_MS = 15 * 60 * 1000;
@@ -52,6 +53,9 @@ export function getSupplier(id: string): Supplier {
 // ---------- product links (G2) ----------
 
 /** Public base URL of the seller platform (what owners see and paste). Read at call time. */
+// Seller side uses the TBC API (sandbox) when credentials are set; otherwise the mock bank.
+const tbcApiOn = () => process.env.TBC_RAIL !== "mock" && !!(bisCredsFromEnv("MERCHANT_TBC") ?? bisCredsFromEnv("TBC"));
+
 export const publicBaseUrl = () => (process.env.MERCHANT_PUBLIC_URL || config.merchantUrl).replace(/\/+$/, "");
 export const productUrl = (id: string) => `${publicBaseUrl()}/p/${encodeURIComponent(id)}`;
 /** A copy of the product with its public link (the stored object stays as it is: stock changes apply to it). */
@@ -213,7 +217,7 @@ export function createCheckout(supplierId: string, items: LineItemInput[]): Chec
   const paymentRequirements: PaymentRequirements = {
     scheme: "exact",
     rail: supplier.rail,
-    network: supplier.rail === "tbc" ? "tbc-mock" : "solana-devnet",
+    network: supplier.rail === "tbc" ? (tbcApiOn() ? "tbc-sandbox" : "tbc-mock") : "solana-devnet",
     asset: supplier.currency === "GEL" ? "GEL" : USDC_DEVNET_MINT,
     amount: total,
     currency: supplier.currency,
