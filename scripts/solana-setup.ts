@@ -53,7 +53,7 @@ async function airdropIfLow(pubkey: PublicKey, label: string) {
     console.log(`  ${label}: airdropped ${AIRDROP_SOL} SOL → balance ${after} SOL`);
   } catch (e) {
     console.log(`  ⚠ ${label}: airdrop failed (${(e as Error).message.split("\n")[0]})`);
-    console.log(`    Devnet airdrops are rate-limited. Get SOL here instead: https://faucet.solana.com`);
+    console.log(`    Devnet RPC airdrops are often rate-limited or closed. Get SOL here instead: https://faucet.solana.com`);
     console.log(`    Address: ${pubkey.toBase58()}`);
   }
 }
