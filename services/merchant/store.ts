@@ -10,6 +10,7 @@ import type {
   PaymentProof,
   PaymentRequirements,
   Product,
+  ProductHit,
   Supplier,
 } from "../../packages/shared/types.js";
 import { products, suppliers } from "./data.js";
@@ -48,10 +49,140 @@ export function getSupplier(id: string): Supplier {
   return s;
 }
 
+// ---------- product links (G2) ----------
+
+/** Public base URL of the seller platform (what owners see and paste). Read at call time. */
+export const publicBaseUrl = () => (process.env.MERCHANT_PUBLIC_URL || config.merchantUrl).replace(/\/+$/, "");
+export const productUrl = (id: string) => `${publicBaseUrl()}/p/${encodeURIComponent(id)}`;
+/** A copy of the product with its public link (the stored object stays as it is: stock changes apply to it). */
+const withUrl = (p: Product): Product => ({ ...p, url: productUrl(p.id) });
+
 export function listProducts(filter: { supplierId?: string; category?: string } = {}): Product[] {
-  return products.filter(
-    (p) => (!filter.supplierId || p.supplierId === filter.supplierId) && (!filter.category || p.category === filter.category),
-  );
+  return products
+    .filter((p) => (!filter.supplierId || p.supplierId === filter.supplierId) && (!filter.category || p.category === filter.category))
+    .map(withUrl);
+}
+
+const NOT_NDOBA = "not an Ndoba seller product: the agent can only buy from sellers connected to Ndoba";
+
+/** Hosts our product links can carry: the public URL and the internal merchant URL. */
+function ownHosts(): Set<string> {
+  const hosts = new Set<string>();
+  for (const u of [publicBaseUrl(), config.merchantUrl]) {
+    try {
+      const h = new URL(u);
+      hosts.add(h.host);
+      if (h.hostname === "localhost") hosts.add(`127.0.0.1${h.port ? `:${h.port}` : ""}`);
+      if (h.hostname === "127.0.0.1") hosts.add(`localhost${h.port ? `:${h.port}` : ""}`);
+    } catch {
+      /* ignore a malformed env value */
+    }
+  }
+  return hosts;
+}
+
+/** G4: a product by id or by its public link (/p/<id>), with its seller. */
+export function lookupProduct(ref: { productId?: string; url?: string }): { product: Product; seller: Supplier } {
+  let id = ref.productId?.trim();
+  if (!id && ref.url) {
+    let u: URL;
+    try {
+      u = new URL(ref.url.trim());
+    } catch {
+      throw new MerchantError(400, `not a link: ${NOT_NDOBA}`);
+    }
+    const m = u.pathname.match(/^\/p\/([\w-]+)\/?$/);
+    if (!ownHosts().has(u.host) || !m) throw new MerchantError(404, `${u.host} is ${NOT_NDOBA}`);
+    id = decodeURIComponent(m[1]);
+  }
+  if (!id) throw new MerchantError(400, "give productId or url");
+  const p = products.find((x) => x.id === id);
+  if (!p) throw new MerchantError(404, `unknown product ${id}: ${NOT_NDOBA}`);
+  return { product: withUrl(p), seller: getSupplier(p.supplierId) };
+}
+
+// ---------- product search (G3) ----------
+// Matches the query's words against name, nameKa, tags and category. NEVER against `description`:
+// that is untrusted seller text, and an injected description must not be able to win the ranking.
+
+const STOPWORDS = new Set([
+  // English filler + units
+  "a", "an", "the", "of", "for", "and", "or", "with", "to", "buy", "find", "search", "price", "how", "much",
+  "l", "ml", "kg", "g", "pcs", "pack", "liter", "litre", "x",
+  // Georgian filler + units ("don't", "what", "costs", "find", "buy" ...)
+  "და", "ან", "არ", "რა", "რამდენი", "ღირს", "მოძებნე", "იყიდე", "იყიდო", "მიყიდე", "ვიყიდო", "მინდა", "ერთი",
+  "ლ", "მლ", "კგ", "გ", "ც", "ცალი", "ლიტრი",
+]);
+
+const CATEGORY_WORDS: Record<string, string[]> = {
+  coffee: ["coffee", "ყავა", "ყავის"],
+  tea: ["tea", "ჩაი", "ჩაის"],
+  milk: ["milk", "რძე", "რძის"],
+  dairy: ["dairy", "რძის", "ნაწარმი"],
+  bread: ["bread", "bakery", "პური", "პურის", "საცხობი"],
+  produce: ["produce", "vegetables", "fruit", "ბოსტნეული", "ხილი"],
+  pantry: ["pantry", "grocery", "groceries", "ბაკალეა"],
+  drinks: ["drinks", "drink", "beverages", "სასმელი", "სასმელები"],
+  household: ["household", "cleaning", "საყოფაცხოვრებო", "დასუფთავება"],
+  personal_care: ["personal", "care", "hygiene", "ჰიგიენა"],
+  cups: ["cups", "ჭიქა", "ჭიქები"],
+};
+
+const words = (text: string) =>
+  text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w && !/^\d+$/.test(w));
+
+/** Same word, allowing Georgian/English endings: one is a prefix of the other (prefix at least 3 letters). */
+function sameWord(q: string, w: string): boolean {
+  if (q === w) return true;
+  const [short, long] = q.length <= w.length ? [q, w] : [w, q];
+  return short.length >= 3 && long.startsWith(short);
+}
+
+const round2Gel = (n: number) => Math.round(n * 100) / 100;
+export const priceInGel = (p: Product) => round2Gel(p.price * (p.currency === "USDC" ? config.usdcToGel : 1));
+
+export function searchProducts(query: string, opts: { category?: string; maxResults?: number } = {}): ProductHit[] {
+  const qWords = [...new Set(words(query))].filter((w) => !STOPWORDS.has(w));
+  if (!qWords.length) return [];
+  const max = Math.min(Math.max(Math.trunc(opts.maxResults ?? 8), 1), 50);
+
+  const scored = products
+    .filter((p) => !opts.category || p.category === opts.category)
+    .map((p) => {
+      const strong = [...words(p.name), ...words(p.nameKa), ...(p.tags ?? []).flatMap(words)];
+      const weak = [p.category, ...(CATEGORY_WORDS[p.category] ?? [])].flatMap(words);
+      let score = 0;
+      for (const q of qWords) {
+        if (strong.some((w) => sameWord(q, w))) score += 2;
+        else if (weak.some((w) => sameWord(q, w))) score += 1;
+      }
+      return { p, score, priceGEL: priceInGel(p) };
+    })
+    .filter((x) => x.score > 0)
+    // best match first; then in stock; then cheaper (in GEL, USDC converted at the demo rate)
+    .sort((a, b) => b.score - a.score || Number(b.p.stock > 0) - Number(a.p.stock > 0) || a.priceGEL - b.priceGEL);
+
+  return scored.slice(0, max).map(({ p, priceGEL }) => {
+    const seller = getSupplier(p.supplierId);
+    return {
+      productId: p.id,
+      supplierId: p.supplierId,
+      supplierName: seller.name,
+      name: p.name,
+      nameKa: p.nameKa,
+      category: p.category,
+      packSize: p.packSize,
+      packUnit: p.packUnit,
+      price: p.price,
+      currency: p.currency,
+      priceGEL,
+      inStock: p.stock > 0,
+      url: productUrl(p.id),
+    };
+  });
 }
 
 export function getProduct(id: string): Product {

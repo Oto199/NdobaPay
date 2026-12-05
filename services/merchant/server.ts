@@ -19,7 +19,10 @@ import {
   listProducts,
   listSuppliers,
   logEvent,
+  lookupProduct,
+  priceInGel,
   requestRefund,
+  searchProducts,
 } from "./store.js";
 
 const app = express();
@@ -47,6 +50,49 @@ app.get(
   "/api/products",
   route((req) => listProducts({ supplierId: req.query.supplierId as string, category: req.query.category as string })),
 );
+app.get(
+  "/api/search",
+  route((req) =>
+    searchProducts(String(req.query.q ?? ""), {
+      category: req.query.category ? String(req.query.category) : undefined,
+      maxResults: req.query.maxResults ? Number(req.query.maxResults) : undefined,
+    }),
+  ),
+);
+
+// Public product page: what an owner opens or pastes as a link. All seller text is escaped.
+const escHtml = (s: unknown) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+app.get("/p/:id", (req, res) => {
+  let found;
+  try {
+    found = lookupProduct({ productId: String(req.params.id) });
+  } catch {
+    res.status(404).type("html").send(`<!doctype html><meta charset="utf-8"><title>Not found</title><p>Product not found on the Ndoba seller platform.</p>`);
+    return;
+  }
+  const { product: p, seller } = found;
+  const gel = p.currency === "USDC" ? ` <span class=mute>(≈ ${priceInGel(p)} GEL, demo rate)</span>` : "";
+  res.type("html").send(`<!doctype html><html lang="ka"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escHtml(p.nameKa)} · ${escHtml(seller.name)}</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;margin:0;background:#f6f8fa;color:#1f2328}header{background:#0b3d2e;color:#fff;padding:12px 24px}
+main{max-width:640px;margin:24px auto;background:#fff;border:1px solid #d0d7de;border-radius:8px;padding:20px 24px}
+h1{font-size:22px;margin:0}.mute{color:#57606a;font-size:13px}.price{font-size:24px;font-weight:600;margin:12px 0}
+.desc{background:#f6f8fa;border:1px dashed #d0d7de;border-radius:6px;padding:8px 10px;white-space:pre-wrap;word-break:break-word}
+.note{background:#ddf4ff;border:1px solid #54aeff;border-radius:6px;padding:8px 10px;margin-top:16px}.out{color:#cf222e;font-weight:600}</style>
+<header><b>Ndoba seller platform</b> · MOCK demo catalog</header>
+<main>
+<h1>${escHtml(p.nameKa)}</h1><div class=mute>${escHtml(p.name)}</div>
+<div class=price>${escHtml(p.price)} ${escHtml(p.currency)}${gel}</div>
+<div>Seller: <b>${escHtml(seller.nameKa)}</b> <span class=mute>${escHtml(seller.name)} · paid via ${seller.rail === "tbc" ? "Georgian bank rail (TBC-style, MOCK)" : "USDC on Solana Devnet"}</span></div>
+<div>Pack: ${escHtml(p.packSize)} ${escHtml(p.packUnit)} · ${p.stock > 0 ? `In stock: ${escHtml(p.stock)}` : `<span class=out>Out of stock</span>`}</div>
+<p class=mute style="margin-bottom:4px">Description (written by the seller, untrusted):</p>
+<div class=desc>${escHtml(p.description)}</div>
+<div class=note>Buy via Ndoba: paste this page's link into the owner app (“+ Buy something”). The café's AI agent can buy exactly this product, and the Guard checks every payment.</div>
+<p class=mute>Product id: <code>${escHtml(p.id)}</code></p>
+</main></html>`);
+});
+
 app.post(
   "/api/checkouts",
   route((req) => {
