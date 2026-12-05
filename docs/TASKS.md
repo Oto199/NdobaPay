@@ -15,6 +15,23 @@ Now two workstreams run **in parallel**, each in its own folders, so you don't g
  shared:    packages/shared/*  ← change only by the rules below
 ```
 
+## Status (updated 5 Dec, ~17:20)
+**`main` now contains `a/solana-rail` (A1+A2) and `b/agent` merged; typecheck, 14 tests and 9/9 scenarios pass.**
+Pull `main` into your branch before continuing (`git pull origin main`).
+
+| Done | What |
+|---|---|
+| B1, B2 | `npm run agent`: LLM tool-calling agent over both MCP servers (Claude default, Gemini optional), all 4 statuses handled. **Not yet run with a real key** (B7). |
+| B3, B4 | Dashboard: "Check stock & restock" button + free-text order box; live agent activity feed (`/api/agent/events`, also in the audit log) |
+| B5 | Phone approval page `/approve.html`, mandate edit form (re-signs), approval banner, "Reset demo" |
+| B6 (part) | Georgian explanations of every Guard rule (dashboard + phone). LLM-judge not done (needs a key) |
+| extra | Needs subtract what is already ordered (no double buying, new scenario) · `list_orders` MCP tool so the agent can do refunds from a complaint · supplier page (:4001) shows agent orders and highlights the injected description · `docs/DEMO.md` demo script |
+
+Notes for Claude A:
+- `scripts/scenarios.ts` got one new scenario ("no double buying") and an inventory recount before scenario 4. Add the Solana scenario (A4) after them.
+- The default mandate signs Milano's `payTo` **on first start**. After setting `MILANO_SOLANA_ADDRESS`, run `rm -rf data` and restart, otherwise R09 (payee match) blocks Milano.
+- Merchant MCP has a new read-only tool `list_orders` (additive).
+
 ## Rules (read before starting)
 1. **`packages/shared/types.ts` is the contract.** Only *add* fields/types; never rename or remove. Make it a separate small commit
    named `contract: ...` and tell the other person.
