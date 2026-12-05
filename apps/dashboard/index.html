@@ -35,7 +35,16 @@
   <span style="margin-left:auto"><a href="/approve.html" style="color:#9ecbff">📱 phone view</a> <button onclick="resetDemo()">Reset demo</button></span></header>
 <main>
   <section><h2>Restock needs · მარაგი</h2><table id="needs"></table></section>
-  <section><h2>Mandate (signed) · მანდატი</h2><div id="mandate"></div></section>
+  <section><h2>Mandate (signed) · მანდატი <button onclick="toggleEdit()" style="float:right">✎ Edit · შეცვლა</button></h2><div id="mandate"></div>
+    <form id="mandateForm" style="display:none" onsubmit="saveMandate(event)">
+      <hr><div class="mute">The Guard re-signs the mandate with the owner's ed25519 key. The agent can't change it.</div>
+      <label>Ask me above · დადასტურება ზემოთ <input type="number" id="f_approval" min="0" step="1" style="width:80px">₾</label><br>
+      <label>Hard cap per order · მაქს. შეკვეთა <input type="number" id="f_max" min="1" step="1" style="width:80px">₾</label><br>
+      <label>Weekly budget · კვირის ბიუჯეტი <input type="number" id="f_week" min="1" step="1" style="width:80px">₾</label>
+      <div><b>Categories</b> <span id="f_cats"></span></div>
+      <div><b>Suppliers (auto-pay allowed)</b><div id="f_sups"></div></div>
+      <button class="primary" type="submit">Sign &amp; save · ხელმოწერა</button>
+    </form></section>
   <section class="wide"><h2>AI agent · აგენტი <span id="agentStatus" class="mute"></span></h2>
     <div class="agent-bar">
       <button class="primary" id="runDefault" onclick="runAgent()">▶ Check stock &amp; restock · შეამოწმე მარაგი</button>
@@ -57,6 +66,37 @@ async function act(id, action) {
   await fetch(`/api/payments/${id}/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   load();
 }
+// ---- Mandate edit (B5) ----
+let lastMandate = null;
+async function toggleEdit() {
+  const f = $("mandateForm");
+  if (f.style.display === "none") {
+    const m = lastMandate; if (!m) return;
+    const sups = await (await fetch("/api/suppliers")).json();
+    $("f_approval").value = m.approvalAboveGEL; $("f_max").value = m.maxPerOrderGEL; $("f_week").value = m.weeklyBudgetGEL;
+    $("f_cats").innerHTML = ["coffee", "milk", "cups"].map((c) =>
+      `<label><input type="checkbox" name="cat" value="${c}" ${m.allowedCategories.includes(c) ? "checked" : ""}> ${c}</label>`).join(" ");
+    $("f_sups").innerHTML = sups.map((x) =>
+      `<label><input type="checkbox" name="sup" value="${esc(x.id)}" data-payto="${esc(x.payTo)}" ${m.allowedSuppliers.some((a) => a.supplierId === x.id) ? "checked" : ""}>
+       ${esc(x.nameKa)} <span class="mute">${esc(x.id)} · ${esc(x.rail)} · ${esc(x.payTo)}</span></label><br>`).join("");
+    f.style.display = "block";
+  } else f.style.display = "none";
+}
+async function saveMandate(ev) {
+  ev.preventDefault();
+  const m = lastMandate;
+  const body = {
+    owner: m.owner, agentId: m.agentId,
+    allowedCategories: [...document.querySelectorAll("input[name=cat]:checked")].map((i) => i.value),
+    allowedSuppliers: [...document.querySelectorAll("input[name=sup]:checked")].map((i) => ({ supplierId: i.value, payTo: i.dataset.payto })),
+    approvalAboveGEL: Number($("f_approval").value), maxPerOrderGEL: Number($("f_max").value), weeklyBudgetGEL: Number($("f_week").value),
+    validFrom: new Date(Date.now() - 60000).toISOString(), validUntil: new Date(Date.now() + 30 * 86400000).toISOString(),
+  };
+  const r = await fetch("/api/mandate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) return alert(JSON.stringify(await r.json()));
+  $("mandateForm").style.display = "none";
+  load();
+}
 async function resetDemo() {
   if (!confirm("Reset inventory, payments and circuit breaker to the demo start? (audit log is kept)")) return;
   await fetch("/api/demo/reset", { method: "POST" }); load();
@@ -74,6 +114,7 @@ async function load() {
       return `<tr><td>${esc(i.label)} · ${esc(i.labelKa)}</td><td>${i.current} ${i.unit}</td><td>${i.reorderPoint}</td><td><b>${n.quantity}</b> ${i.unit}</td></tr>`;
     }).join("");
   const m = s.mandate?.mandate;
+  lastMandate = m;
   $("mandate").innerHTML = m ? `<div>${esc(m.owner)} → agent <code>${esc(m.agentId)}</code></div>
     <div>Categories: ${m.allowedCategories.join(", ")}</div>
     <div>Suppliers: ${m.allowedSuppliers.map((x) => esc(x.supplierId)).join(", ")}</div>

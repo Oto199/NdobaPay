@@ -90,7 +90,7 @@ The owner can approve `needs_approval` rules, never `blocked` ones (the Guard re
 | MCP servers, UCP-style checkout, 402 flow | Suppliers, products, café inventory (demo data) |
 | Guard policy engine, ed25519 mandates, audit hash chain | **Bank rail = MOCK "TBC-style" bank** (`services/bank-mock`), until TBC sandbox access |
 | Solana Devnet USDC payments _(in progress)_ | Owner's signing key lives on the demo server (production: owner's device/passkey) |
-| AI agent with LLM tool calling _(in progress)_ | Delivery events (`/api/orders/:id/deliver`) |
+| AI agent with LLM tool calling (`services/agent`, Claude or Gemini) | Delivery events (`/api/orders/:id/deliver`) |
 
 ## Trade-offs
 - **Rule-based injection detection** is predictable but can miss novel phrasing. That's why it's layered with checks the attacker can't talk around: amount, payee, quantity-vs-need, limits.
@@ -106,8 +106,14 @@ npm install
 npm run dev          # bank-mock :4003, suppliers :4001 (MCP /mcp), guard + dashboard :4002 (MCP /mcp)
 npm run scenarios    # end-to-end test harness: 402, auto-pay, approval, injection, timeout+retry, new supplier, refund, audit
 npm test             # policy-engine unit tests
+npm run agent        # the AI agent (needs LLM_API_KEY in .env, see services/agent/README.md)
+npm run agent -- "შეუკვეთე 10 ლიტრი შვრიის რძე"
 ```
 Open the owner dashboard at http://localhost:4002 and the supplier view at http://localhost:4001.
+
+The dashboard can **run the agent** (button or free-text order) and shows its steps live (what it reads, what it
+proposes, what the Guard answers). `http://localhost:4002/approve.html` is the **phone approval page** for the owner.
+Guard rules are explained in Georgian. "Reset demo" restores inventory and payments (the audit log is append-only and kept).
 
 `scripts/scenarios.ts` is a **test harness** with fixed inputs. The product's agent is an LLM that makes these decisions dynamically (`services/agent`).
 

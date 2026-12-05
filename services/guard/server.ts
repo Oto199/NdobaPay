@@ -4,6 +4,7 @@ import express from "express";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { config } from "../../packages/shared/config.js";
+import { http } from "../../packages/shared/http.js";
 import { mountMcp } from "../../packages/shared/mcpHttp.js";
 import { Category, Mandate } from "../../packages/shared/types.js";
 import { buildGuardMcp } from "./mcp.js";
@@ -41,6 +42,8 @@ const route = (fn: (req: express.Request) => unknown) => async (req: express.Req
 // ---- Owner API (used by the dashboard) ----
 app.get("/api/state", route(() => ownerSummary()));
 app.get("/api/mandate", route(() => getMandate()));
+// Supplier directory for the mandate form (read from the supplier platform; payees are signed into the mandate).
+app.get("/api/suppliers", route(() => http(`${config.merchantUrl}/api/suppliers`)));
 app.post("/api/mandate", route((req) => setMandate(Mandate.omit({ id: true }).parse(req.body))));
 app.post(
   "/api/inventory/:category",
