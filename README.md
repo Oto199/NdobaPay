@@ -2,7 +2,7 @@
 **Agent-ready checkout for Georgian sellers, with an independent Guard between AI agents and money.**
 GAIA National AI Hackathon 2026 · Team **7DEX** · Directions **01 Mandates & Human Control** + **03 Agent-Ready Georgian Merchant**, with **02 Security** and basic **05 Post-purchase**.
 
-> 🎥 2-minute video: _TODO_ · Solana Devnet: [Guard → Milano USDC payment with memo](https://explorer.solana.com/tx/3PL1WX1rvUnKiyNuMgPHwcxSgZzJM9mYAZCYwzJaWoS5QAfonN6cu5j4QgeVt5DyeJzzicAe9eHnZvLs4H53YLVC?cluster=devnet) _(more links from `npm run scenarios`: payment, refund)_
+> 🎥 2-minute video: _TODO_ · Solana Devnet proof: [order payment, 18 USDC, verified on-chain by the supplier](https://explorer.solana.com/tx/4qxHHBEttoccbezMhLLnoq32CQ2cny4EH86aqRPqCN8Ry5BUvA21ZeV64aWxGDmpWCgM1kDocziSBZwxAw3apz6z?cluster=devnet) · [refund, 18 USDC back to the Guard](https://explorer.solana.com/tx/3w65HEoahGB4XMFHnV7BU1fByDJjViKY1upKSkEwejFMdzZR2n9a37duDmzKcSyMYoMzfJqTYa8VcG5Dnr1U9LtR?cluster=devnet)
 
 ---
 
@@ -54,6 +54,7 @@ Components are separate processes. The Guard never trusts the agent's numbers: i
 - The supplier **verifies on-chain itself**: transaction confirmed, no error, memo equals this checkout, the supplier's
   USDC balance grew by exactly the checkout total. A signature can't be reused for another checkout.
 - Refunds: the supplier's own wallet sends the USDC back to the token account the payment came from (memo `refund:<tx>`).
+- Proof from `npm run scenarios`: [payment](https://explorer.solana.com/tx/4qxHHBEttoccbezMhLLnoq32CQ2cny4EH86aqRPqCN8Ry5BUvA21ZeV64aWxGDmpWCgM1kDocziSBZwxAw3apz6z?cluster=devnet) (memo = checkout id) · [refund](https://explorer.solana.com/tx/3w65HEoahGB4XMFHnV7BU1fByDJjViKY1upKSkEwejFMdzZR2n9a37duDmzKcSyMYoMzfJqTYa8VcG5Dnr1U9LtR?cluster=devnet) (memo `refund:<payment tx>`).
 - Run `npm run solana:setup` once (Devnet keypairs in `keys/`, git-ignored), then the Solana scenario runs in `npm run scenarios`.
 
 ## Standards & protocols
