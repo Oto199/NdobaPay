@@ -4,6 +4,7 @@
 //
 // Run with services up:  npm run dev   (other terminal)  npm run scenarios
 
+import { existsSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { config } from "../packages/shared/config.js";
@@ -123,6 +124,56 @@ async function main() {
     await http(`${config.merchantUrl}/api/orders/${milkOrderId}/deliver`, { body: { note: "delivered skimmed milk instead of whole milk" } });
     const refunded = await call(shop, "request_refund", { orderId: milkOrderId, reason: "Wrong item: received skimmed milk instead of 3.2% whole milk." });
     expect("refund", refunded.status === "refunded", `order ${milkOrderId} → ${refunded.status}`);
+  }
+
+  // 8. Solana Devnet (REAL test-USDC): Milano beans -> Guard pays USDC -> supplier verifies on-chain -> order -> refund.
+  //    Skipped on machines without the Devnet keys, so the harness still passes there.
+  {
+    const guardKey = process.env.GUARD_SOLANA_KEYPAIR || "keys/guard-devnet.json";
+    const milanoKey = process.env.MILANO_SOLANA_KEYPAIR || "keys/milano-devnet.json";
+    const suppliers = await call<{ id: string; payTo: string }[]>(shop, "list_suppliers");
+    const milano = suppliers.find((s) => s.id === "sup_milano_import");
+    if (!existsSync(guardKey) || !existsSync(milanoKey)) {
+      console.log(`⏭  solana: skipped (no Devnet keys in keys/; run npm run solana:setup)`);
+    } else if (!milano || milano.payTo.startsWith("SET_")) {
+      console.log(`⏭  solana: skipped (MILANO_SOLANA_ADDRESS not set for the services; set it in .env, rm -rf data, restart)`);
+    } else {
+      const tx = (sig?: string) => (sig ? `https://explorer.solana.com/tx/${sig}?cluster=devnet` : "-");
+      await http(`${config.guardUrl}/api/inventory/coffee`, { body: { current: 1 } }); // owner recounts: coffee low again
+      const { checkout, pay } = await buy(shop, guard, "sup_milano_import", "p_milano_beans_1kg", 1, "Coffee is low (1 kg left). Milano single origin for the weekend special.");
+      let status = pay;
+      if (pay.status === "pending_approval") {
+        await http(`${config.guardUrl}/api/payments/${pay.paymentId}/approve`, { body: { note: "ok, weekend special" } });
+        status = await call(guard, "get_payment_status", { paymentId: pay.paymentId });
+      }
+      const order = status.paymentProof ? await call(shop, "complete_checkout", { checkoutId: checkout.id, payment: status.paymentProof }) : {};
+      expect(
+        "solana: USDC payment verified on-chain → order",
+        status.status === "succeeded" && order.status === "paid",
+        `${checkout.total} USDC → ${status.status}${status.error ? ` (${status.error})` : ""}, order ${order.id ?? "-"} · ${tx(status.paymentProof?.txRef)}`,
+      );
+
+      if (order.status === "paid") {
+        // The same signature can't pay for a second checkout.
+        const other = await call(shop, "create_checkout", { supplierId: "sup_milano_import", items: [{ productId: "p_milano_beans_1kg", quantity: 1 }] });
+        const reuse = await call(shop, "complete_checkout", { checkoutId: other.id, payment: { ...status.paymentProof, reference: other.id } });
+        expect("solana: reused signature rejected", reuse.status !== "paid" && !!reuse.error, `${reuse.status}: ${reuse.error}`);
+
+        // Wrong delivery -> the supplier's wallet sends the USDC back to the Guard.
+        await http(`${config.merchantUrl}/api/orders/${order.id}/deliver`, { body: { note: "delivered a different roast" } });
+        const refunded = await call(shop, "request_refund", { orderId: order.id, reason: "Wrong item: a dark roast arrived, not the single origin we ordered." });
+        expect("solana: refund on-chain", refunded.status === "refunded" && !!refunded.refundTxRef, `${refunded.status} · ${tx(refunded.refundTxRef)}`);
+
+        // A real Devnet transaction that is NOT a payment for this checkout (the refund: wrong memo, wrong recipient).
+        if (refunded.refundTxRef) {
+          const forged = await call(shop, "complete_checkout", {
+            checkoutId: other.id,
+            payment: { rail: "solana", txRef: refunded.refundTxRef, reference: other.id },
+          });
+          expect("solana: unrelated transaction rejected", forged.status !== "paid" && /memo|amount|received/i.test(forged.error ?? ""), forged.error ?? "");
+        }
+      }
+    }
   }
 
   // 7. Audit log hash chain intact.
