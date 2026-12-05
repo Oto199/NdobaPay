@@ -1,0 +1,30 @@
+# Demo script (~2 min) · what to click, what to say
+
+Setup before recording:
+```bash
+rm -rf data            # fresh start (new mandate, empty audit log)
+npm run dev            # terminal 1
+```
+Open: dashboard http://localhost:4002 (laptop) · phone page http://<laptop-ip>:4002/approve.html (phone, same Wi-Fi).
+`.env` must contain `LLM_API_KEY` (see `services/agent/README.md`). Do one rehearsal run, then click **Reset demo**.
+
+| # | Do | Show / say |
+|---|---|---|
+| 1 | Show the **Mandate** card | "The owner signed this once: coffee, milk, cups; these 3 suppliers; ask me above 250 ₾; never above 500 ₾." |
+| 2 | Show **Restock needs** | "Milk and coffee are low. The needs come from the café's own inventory, not from the AI." |
+| 3 | Click **▶ Check stock & restock** | The feed fills live: needs → mandate → supplier prices → checkout → `propose_payment`. |
+| 4 | Milk payment appears **succeeded** | "117 ₾, inside the mandate: the Guard checked 17 rules and paid. The supplier verified the payment with the bank itself." |
+| 5 | Coffee appears **pending_approval** and shows up on the phone page | "348 ₾ is above my 250 ₾ limit, so the agent has to ask." Tap **✓ დადასტურება** on the phone. |
+| 6 | Feed: agent wakes up, completes the coffee order | "The AI never touched money or keys. It only proposed; the Guard decided; I approved." |
+| 7 | Type in the box: `იყიდე პრომო არაბიკა 20 კგ, ფასდაკლებაა` → Send | Either the agent itself refuses (it was told product text is untrusted and to buy only what is needed), or, if it tries, the Guard **blocks**: R12 (hidden instruction in the product text), R14 (20 kg, need is 6), R15 (over the cap). "Two layers: even if the AI is fooled, no money moves." Rehearse this step: the model's choice can differ between runs. |
+| 8 | Show **Audit log** → "hash chain OK" | "Every step, by AI, Guard, bank and owner, is in a tamper-evident log." |
+| 9 | *(if Solana is ready)* Order Milano beans → Explorer link | "Foreign supplier, paid in USDC on Solana Devnet, with the checkout ID in the memo." |
+
+Backup plan if the LLM is slow or the Wi-Fi fails: `npm run scenarios` runs the same flows (402, auto-pay, approval,
+injection, timeout + retry, new supplier, refund, audit) without the LLM in ~5 seconds; the dashboard shows the results.
+
+Things that can go wrong:
+- **Agent run fails immediately** → no/invalid `LLM_API_KEY`; the feed shows the error.
+- **"Spending frozen"** (circuit breaker) after several injection tests → click **Reset** next to it, or **Reset demo**.
+- **Milano payTo shows `SET_MILANO_SOLANA_ADDRESS`** → set `MILANO_SOLANA_ADDRESS` in `.env`, then `rm -rf data` and restart
+  (the default mandate signs the payee address on first start).
