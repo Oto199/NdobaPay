@@ -77,6 +77,9 @@ async function main() {
     const after = await call(guard, "get_payment_status", { paymentId: pay.paymentId });
     const order = after.paymentProof ? await call(shop, "complete_checkout", { checkoutId: checkout.id, payment: after.paymentProof }) : {};
     expect("owner approval", waiting && after.status === "succeeded" && order.status === "paid", `${checkout.total} GEL → ${pay.status} → owner approved → ${after.status}`);
+    // The Guard delivered the proof itself, so the order exists even if the agent had stopped waiting (late approval);
+    // the agent's own complete_checkout returned that same order instead of creating a second one.
+    expect("late approval still creates exactly one order", after.orderId === order.id, `guard → order ${after.orderId ?? "-"}, agent → order ${order.id ?? "-"}`);
   }
 
   // 2b. The same need can't be bought twice: milk was already ordered in scenario 1.

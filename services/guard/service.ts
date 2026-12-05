@@ -159,6 +159,7 @@ export function resetDemo() {
   inventory.splice(0, inventory.length, ...DEMO_INVENTORY.map((i) => ({ ...i })));
   payments.clear();
   paymentItems.clear();
+  orderIds.clear();
   countedAt.clear();
   circuitOpen = false;
   circuitReason = "";
@@ -247,6 +248,25 @@ export async function proposePayment(proposal: PaymentProposal): Promise<Payment
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Pays through the rail with retries. The idempotency key (= payment id) makes retries safe. */
+// Orders created at the supplier for our payments (kept here so the contract type stays unchanged).
+const orderIds = new Map<string, string>();
+
+/** After paying, the Guard hands the proof to the supplier itself (like an x402 facilitator settling), so an order
+ *  exists even if the agent already stopped, e.g. the owner approved after the agent's wait ended. The supplier still
+ *  verifies the payment with the rail, and delivering the same proof twice returns the same order. Best effort. */
+async function deliverProof(record: PaymentRecord) {
+  try {
+    const order = await http<{ id: string; status: string }>(
+      `${config.merchantUrl}/api/checkouts/${encodeURIComponent(record.proposal.checkoutId)}/complete`,
+      { body: { payment: { rail: record.rail, reference: record.proposal.checkoutId, txRef: record.txRef } }, timeoutMs: 30_000 },
+    );
+    orderIds.set(record.id, order.id);
+    audit.append("guard", "order.confirmed_by_supplier", { paymentId: record.id, orderId: order.id, status: order.status });
+  } catch (e) {
+    audit.append("guard", "order.delivery_failed", { paymentId: record.id, error: (e as Error).message });
+  }
+}
+
 async function execute(record: PaymentRecord) {
   const rail = rails[record.rail];
   record.status = "processing";
@@ -275,6 +295,7 @@ async function execute(record: PaymentRecord) {
         currency: record.currency,
       });
       tripCircuitIfNeeded();
+      await deliverProof(record);
       return;
     } catch (e) {
       const retryable = e instanceof RailError ? e.retryable : true;
@@ -334,11 +355,14 @@ export function agentView(p: PaymentRecord) {
     rail: p.rail,
     failedRules: p.decision.hits.filter((h) => h.outcome !== "approved").map((h) => ({ rule: h.rule, outcome: h.outcome, message: h.message })),
     paymentProof: p.status === "succeeded" ? { rail: p.rail, reference: p.proposal.checkoutId, txRef: p.txRef } : undefined,
+    orderId: orderIds.get(p.id),
     explorerUrl: p.explorerUrl,
     error: p.status === "failed" ? p.error : undefined,
     next:
       p.status === "succeeded"
-        ? "Call complete_checkout on the supplier with paymentProof."
+        ? orderIds.has(p.id)
+          ? "Paid, and the Guard already delivered the proof: the supplier created the order (orderId). Calling complete_checkout again is safe and returns the same order."
+          : "Call complete_checkout on the supplier with paymentProof."
         : p.status === "pending_approval"
           ? "Waiting for the owner. Poll get_payment_status; do not create a new payment."
           : p.status === "blocked"
@@ -356,6 +380,6 @@ export function ownerSummary() {
     inventory: inventory.map((i) => ({ ...i, onOrder: onOrder(i.category) })),
     circuit: getCircuit(),
     spentLast7DaysGEL: Math.round(spentLast7DaysGEL() * 100) / 100,
-    payments: listPayments(),
+    payments: listPayments().map((p) => ({ ...p, orderId: orderIds.get(p.id) })),
   };
 }

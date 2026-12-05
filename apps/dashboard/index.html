@@ -134,7 +134,7 @@ async function load() {
       const btn = p.status === "pending_approval"
         ? `<button onclick="act('${p.id}','approve')">Approve</button><button onclick="act('${p.id}','reject')">Reject</button>` : tx;
       return `<tr><td>${p.createdAt.slice(11, 19)}</td><td>${esc(p.proposal.supplierId)}</td><td>${p.amount} ${p.currency}<div class="mute">${p.decision.amountGEL}₾</div></td>
-        <td>${pill(p.status)}${p.attempts > 1 ? `<div class="mute">${p.attempts} attempts</div>` : ""}</td>
+        <td>${pill(p.status)}${p.orderId ? `<div class="mute">order ${esc(p.orderId)}</div>` : ""}${p.attempts > 1 ? `<div class="mute">${p.attempts} attempts</div>` : ""}</td>
         <td>${esc(p.proposal.reason)}</td>
         <td>${failed.length ? failed.map((h) => `${pill(h.outcome)} <b>${esc(h.rule)}</b><div>${esc(ruleKa(h.rule))}</div><div class="mute">${esc(h.message)}</div>`).join("") : `<span class="mute">all ${p.decision.hits.length} checks passed</span>`}${p.error ? `<div class="mute">${esc(p.error)}</div>` : ""}</td>
         <td>${btn}</td></tr>`;

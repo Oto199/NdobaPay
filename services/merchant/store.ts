@@ -116,7 +116,27 @@ export function getCheckout(id: string): Checkout {
  * Phase 2 of checkout. Without a payment proof -> 402 Payment Required (x402-style).
  * With a proof -> the merchant verifies it WITH THE RAIL, then creates the order.
  */
+// Two callers may deliver the same proof at once (the agent and the Guard). One verification per checkout at a time,
+// so a payment can never create two orders.
+const completing = new Map<string, Promise<Order>>();
+
 export async function completeCheckout(checkoutId: string, payment?: PaymentProof): Promise<Order> {
+  const inFlight = completing.get(checkoutId);
+  if (inFlight) {
+    await inFlight.catch(() => undefined);
+    return completeCheckout(checkoutId, payment); // re-check: now completed (idempotent) or still open
+  }
+  if (!payment) return completeCheckoutOnce(checkoutId, payment);
+  const p = completeCheckoutOnce(checkoutId, payment);
+  completing.set(checkoutId, p);
+  try {
+    return await p;
+  } finally {
+    completing.delete(checkoutId);
+  }
+}
+
+async function completeCheckoutOnce(checkoutId: string, payment?: PaymentProof): Promise<Order> {
   const checkout = getCheckout(checkoutId);
   if (checkout.status === "completed" && checkout.orderId) {
     const order = orders.get(checkout.orderId)!;

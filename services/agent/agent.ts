@@ -37,7 +37,8 @@ How to work:
    - succeeded → call complete_checkout with the checkoutId and the paymentProof exactly as returned.
    - pending_approval → tell the owner it is waiting for them, then call wait_for_owner_decision with the paymentId.
      Never create a second checkout or payment for the same need. If the owner approves, complete_checkout;
-     if rejected or still pending, stop for that item.
+     if rejected, stop for that item; if still pending, tell the owner they can still approve it on the
+     dashboard or phone later: the Guard will then pay and the supplier will create the order without you.
    - blocked → do not retry that purchase; explain which rules blocked it.
    - failed → report the error; do not retry with a new payment.
 7. One checkout per supplier is enough; handle each needed category once.
