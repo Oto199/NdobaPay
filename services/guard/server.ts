@@ -1,0 +1,72 @@
+// Guard service: owner REST API (dashboard), agent MCP endpoint (/mcp), dashboard static files.
+
+import express from "express";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
+import { config } from "../../packages/shared/config.js";
+import { mountMcp } from "../../packages/shared/mcpHttp.js";
+import { Category, Mandate } from "../../packages/shared/types.js";
+import { buildGuardMcp } from "./mcp.js";
+import {
+  GuardError,
+  audit,
+  ensureDefaultMandate,
+  getMandate,
+  getPayment,
+  ownerSummary,
+  resetCircuit,
+  resolveApproval,
+  setInventory,
+  setMandate,
+} from "./service.js";
+
+const app = express();
+app.use(express.json());
+
+const route = (fn: (req: express.Request) => unknown) => async (req: express.Request, res: express.Response) => {
+  try {
+    res.json(await fn(req));
+  } catch (e) {
+    if (e instanceof GuardError) res.status(e.status).json({ error: e.message });
+    else if (e instanceof z.ZodError) res.status(400).json({ error: "invalid request", issues: e.issues });
+    else {
+      console.error(e);
+      res.status(500).json({ error: (e as Error).message });
+    }
+  }
+};
+
+// ---- Owner API (used by the dashboard) ----
+app.get("/api/state", route(() => ownerSummary()));
+app.get("/api/mandate", route(() => getMandate()));
+app.post("/api/mandate", route((req) => setMandate(Mandate.omit({ id: true }).parse(req.body))));
+app.post(
+  "/api/inventory/:category",
+  route((req) => setInventory(Category.parse(req.params.category), z.object({ current: z.number().nonnegative() }).parse(req.body).current)),
+);
+app.get("/api/payments/:id", route((req) => getPayment(String(req.params.id))));
+app.post("/api/payments/:id/approve", route((req) => resolveApproval(String(req.params.id), true, req.body?.note)));
+app.post("/api/payments/:id/reject", route((req) => resolveApproval(String(req.params.id), false, req.body?.note)));
+app.post("/api/circuit/reset", route(() => (resetCircuit(), { ok: true })));
+app.get("/api/audit", route((req) => audit.list(Number(req.query.since ?? 0))));
+app.get("/api/audit/verify", route(() => ({ ...audit.verify(), head: audit.head() })));
+
+// ---- Agent channel ----
+mountMcp(app, "/mcp", buildGuardMcp);
+
+// ---- Owner dashboard (apps/dashboard) ----
+app.use("/", express.static(fileURLToPath(new URL("../../apps/dashboard", import.meta.url))));
+
+app.listen(config.guardPort, async () => {
+  console.log(`[guard] owner dashboard + API on :${config.guardPort}, agent MCP at /mcp`);
+  for (let i = 0; i < 20; i++) {
+    try {
+      await ensureDefaultMandate();
+      console.log(`[guard] mandate ready: ${getMandate()?.mandate.id}`);
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  console.warn("[guard] could not create the default mandate (is the merchant service running?)");
+});

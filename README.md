@@ -1,0 +1,115 @@
+# Ndoba Pay (ნდობა)
+**Agent-ready checkout for Georgian sellers, with an independent Guard between AI agents and money.**
+GAIA National AI Hackathon 2026 · Team **7DEX** · Directions **01 Mandates & Human Control** + **03 Agent-Ready Georgian Merchant**, with **02 Security** and basic **05 Post-purchase**.
+
+> 🎥 2-minute video: _TODO_ · Solana Devnet transactions: _TODO_
+
+---
+
+## The problem
+A Tbilisi café owner spends hours every week ordering the same supplies (coffee, milk, cups) on supplier websites.
+AI agents could do it, but:
+1. **Georgian sellers aren't agent-ready.** Websites are built for humans, and global agent-payment standards (AP2, UCP, ACP) run on Stripe/Visa, not on Georgian bank rails.
+2. **Nobody should trust an AI with money.** Agents make mistakes and can be manipulated, e.g. by instructions hidden in a product description.
+
+_TODO (team): 1–2 real facts about Georgian small-business purchasing / e-commerce._
+
+## The solution
+- The owner **signs a mandate once**: what may be bought, from whom, how much.
+- Suppliers get an **agent-ready MCP checkout** (UCP-style): catalog → checkout → "402 Payment Required" → pay → order.
+- The café's **AI agent** restocks by itself **inside the mandate**.
+- An independent **Guard** checks every payment *before* it happens (17 deterministic rules). **The AI only proposes; the Guard decides; the AI never holds money or keys.**
+- Unusual cases (over threshold, over budget, new supplier) → the **owner approves**. Manipulation → **blocked**.
+- Payments go through a **Georgian bank rail** (TBC-style; mock for now) or **USDC on Solana Devnet** (foreign supplier). Refunds, failures, retries, callbacks and a **hash-chained audit log** are included.
+
+## Architecture
+```
+ OWNER ── signs mandate (ed25519, AP2-style) ──┐                 dashboard :4002 (approve / audit)
+                                               ▼
+ CAFÉ AI AGENT (LLM, tool calling)      ┌──────────────── GUARD :4002 ────────────────┐
+   │  MCP ──────────────────────────────▶ get_restock_needs · get_mandate ·           │
+   │                                    │ propose_payment · get_payment_status         │
+   │                                    │ policy engine (17 rules) · approvals ·       │
+   │                                    │ circuit breaker · audit log (hash chain)     │
+   │                                    │ ONLY holder of payment credentials ──────────┼──▶ RAILS
+   │                                    └──────────────────────────────────────────────┘    ├ bank (TBC-style, MOCK :4003)
+   │  MCP                                                                                   └ Solana Devnet USDC
+   ▼                                                                                              │
+ SUPPLIER PLATFORM :4001 (UCP-style)                                                              │
+   list_suppliers · get_products · create_checkout ·                                              │
+   complete_checkout (402 → verify payment WITH THE RAIL → order) · get_order_status · request_refund ◀┘
+```
+Components are separate processes. The Guard never trusts the agent's numbers: it re-reads the checkout from the supplier, the needs from the owner's inventory, and the payee from the signed mandate.
+
+### Payment flow (x402-style, two phases)
+1. Agent `create_checkout` → the supplier returns `paymentRequirements` (amount, rail, payTo, reference).
+2. Agent `complete_checkout` without payment → **402 Payment Required**.
+3. Agent `propose_payment` → Guard checks 17 rules → **approved** (pays) / **needs_approval** (owner) / **blocked**.
+4. Guard pays via the rail (idempotency key, retries) → returns `paymentProof`.
+5. Agent `complete_checkout` with the proof → the supplier **verifies with the rail itself** → order.
+
+## Standards & protocols
+| Layer | What we use | Why |
+|---|---|---|
+| Agent ↔ tools | **MCP** (Streamable HTTP) | Any MCP-capable agent can buy, not just ours |
+| Checkout | **UCP-style** tools (`create_checkout`, `complete_checkout`, …) | Same shape as the emerging agentic-commerce standard |
+| Payment request | **x402-style** "402 Payment Required" + `paymentRequirements` | Machine-readable "what to pay, to whom, on which rail" |
+| Authorization | **AP2-style signed mandate** (ed25519 over canonical JSON) | Cryptographic proof of what the owner allowed, including payees |
+| Settlement | Georgian bank rail (TBC-style mock) · **Solana Devnet USDC** | Local rail for Georgian suppliers, stablecoin for foreign ones |
+
+## Security model: Guard rules
+| Rule | Outcome |
+|---|---|
+| R01 mandate signature valid & from the owner's key · R02 mandate valid now · R03 agent identity | blocked |
+| R04 circuit breaker (3 blocked attempts / 10 min or 6 payments / hour) | blocked until the owner resets |
+| R05 checkout open · R06 no duplicate payment · R07 supplier match · R08 **amount matches the real checkout** | blocked |
+| R09 **payee matches the signed mandate** (anti payee-swap) · R11 category allowed | blocked |
+| R10 supplier not in the mandate | needs approval |
+| R12 **prompt injection in supplier text** · R13 manipulation patterns in the agent's reason | blocked |
+| R14 quantity vs **need from the owner's inventory** (>2× blocked, >1.25× approval) | blocked / approval |
+| R15 hard cap per order | blocked |
+| R16 approval threshold · R17 weekly budget | needs approval |
+
+The owner can approve `needs_approval` rules, never `blocked` ones (the Guard re-checks on approval).
+
+## Error scenarios handled
+| Scenario | Handling |
+|---|---|
+| Bank times out after charging | Retry with the same idempotency key → charged exactly once |
+| Bank timeout before charging / 5xx | Retry with backoff (3 attempts), then `failed`, owner informed |
+| Card/bank decline | Non-retryable → `failed` with reason |
+| Payment proof for the wrong amount/payee/checkout, or reused | Supplier rejects (verifies with the rail itself) |
+| Prompt injection in product text | Blocked + audit + counts toward the circuit breaker |
+| Owner doesn't approve | Payment `rejected`; agent told to stop |
+| Wrong delivery | `request_refund` → refund through the rail → `refunded` / `refund_failed` |
+| Tampered audit log | `GET /api/audit/verify` shows where the chain breaks |
+
+## Real vs mock
+| Real | Mock / simulated |
+|---|---|
+| MCP servers, UCP-style checkout, 402 flow | Suppliers, products, café inventory (demo data) |
+| Guard policy engine, ed25519 mandates, audit hash chain | **Bank rail = MOCK "TBC-style" bank** (`services/bank-mock`), until TBC sandbox access |
+| Solana Devnet USDC payments _(in progress)_ | Owner's signing key lives on the demo server (production: owner's device/passkey) |
+| AI agent with LLM tool calling _(in progress)_ | Delivery events (`/api/orders/:id/deliver`) |
+
+## Trade-offs
+- **Rule-based injection detection** is predictable but can miss novel phrasing. That's why it's layered with checks the attacker can't talk around: amount, payee, quantity-vs-need, limits.
+- **The Guard holds the payment credentials** (custodial). It's simpler and works for bank rails; an on-chain spending-limit program would remove that trust for the Solana rail (roadmap).
+- **A mock bank** lets us demo declines, timeouts and refunds deterministically; it's swapped for the TBC sandbox behind the same interface.
+
+## Scaling
+Services are stateless apart from their stores (swap in-memory maps for Postgres); the Guard is per-business (one mandate key per owner); suppliers onboard by exposing the same MCP tools; new rails plug into the `PaymentRail` interface.
+
+## Run it
+```bash
+npm install
+npm run dev          # bank-mock :4003, suppliers :4001 (MCP /mcp), guard + dashboard :4002 (MCP /mcp)
+npm run scenarios    # end-to-end test harness: 402, auto-pay, approval, injection, timeout+retry, new supplier, refund, audit
+npm test             # policy-engine unit tests
+```
+Open the owner dashboard at http://localhost:4002 and the supplier view at http://localhost:4001.
+
+`scripts/scenarios.ts` is a **test harness** with fixed inputs. The product's agent is an LLM that makes these decisions dynamically (`services/agent`).
+
+## Team 7DEX
+_TODO_

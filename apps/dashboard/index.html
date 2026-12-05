@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ka">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ndoba Pay · Owner</title>
+<style>
+  :root { --ok:#1a7f37; --warn:#9a6700; --bad:#cf222e; --mute:#57606a; --line:#d0d7de; }
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 0; color: #1f2328; background: #f6f8fa; }
+  header { background: #1f2328; color: #fff; padding: 12px 24px; display: flex; gap: 16px; align-items: baseline; }
+  header b { font-size: 18px; }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 16px 24px; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; }
+  section.wide { grid-column: 1 / -1; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .pill { padding: 1px 8px; border-radius: 10px; font-size: 12px; color: #fff; }
+  .succeeded, .approved { background: var(--ok); } .pending_approval, .needs_approval, .processing { background: var(--warn); }
+  .blocked, .failed, .rejected { background: var(--bad); }
+  .mute { color: var(--mute); font-size: 12px; } code { font-size: 12px; }
+  button { cursor: pointer; padding: 3px 10px; margin-right: 4px; }
+  .circuit-open { color: var(--bad); font-weight: bold; }
+</style>
+</head>
+<body>
+<header><b>Ndoba Pay</b><span>ნდობა · Owner dashboard (demo)</span><span id="circuit"></span></header>
+<main>
+  <section><h2>Restock needs · მარაგი</h2><table id="needs"></table></section>
+  <section><h2>Mandate (signed) · მანდატი</h2><div id="mandate"></div></section>
+  <section class="wide"><h2>Payments · გადახდები</h2><table id="payments"></table></section>
+  <section class="wide"><h2>Audit log · აუდიტი <span id="verify" class="mute"></span></h2><table id="audit"></table></section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const pill = (s) => `<span class="pill ${esc(s)}">${esc(s)}</span>`;
+
+async function act(id, action) {
+  await fetch(`/api/payments/${id}/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  load();
+}
+async function resetCircuit() { await fetch("/api/circuit/reset", { method: "POST" }); load(); }
+
+async function load() {
+  const s = await (await fetch("/api/state")).json();
+  $("circuit").innerHTML = s.circuit.open
+    ? `<span class="circuit-open">⛔ Spending frozen: ${esc(s.circuit.reason)}</span> <button onclick="resetCircuit()">Reset</button>`
+    : `<span class="mute">spent this week: ${s.spentLast7DaysGEL}₾</span>`;
+  $("needs").innerHTML = "<tr><th>Item</th><th>Now</th><th>Reorder at</th><th>Need</th></tr>" +
+    s.inventory.map((i) => {
+      const n = s.needs.find((x) => x.category === i.category);
+      return `<tr><td>${esc(i.label)} · ${esc(i.labelKa)}</td><td>${i.current} ${i.unit}</td><td>${i.reorderPoint}</td><td><b>${n.quantity}</b> ${i.unit}</td></tr>`;
+    }).join("");
+  const m = s.mandate?.mandate;
+  $("mandate").innerHTML = m ? `<div>${esc(m.owner)} → agent <code>${esc(m.agentId)}</code></div>
+    <div>Categories: ${m.allowedCategories.join(", ")}</div>
+    <div>Suppliers: ${m.allowedSuppliers.map((x) => esc(x.supplierId)).join(", ")}</div>
+    <div>Ask me above <b>${m.approvalAboveGEL}₾</b> · hard cap <b>${m.maxPerOrderGEL}₾</b> · weekly <b>${m.weeklyBudgetGEL}₾</b></div>
+    <div class="mute">valid until ${m.validUntil.slice(0, 10)} · ed25519 signature ${esc(s.mandate.signature.slice(0, 16))}…</div>` : "No mandate";
+  $("payments").innerHTML = "<tr><th>Time</th><th>Supplier</th><th>Amount</th><th>Status</th><th>Agent's reason</th><th>Guard</th><th></th></tr>" +
+    s.payments.map((p) => {
+      const failed = p.decision.hits.filter((h) => h.outcome !== "approved");
+      const tx = p.explorerUrl ? `<a href="${esc(p.explorerUrl)}" target="_blank">explorer</a>` : p.txRef ? `<code>${esc(p.txRef)}</code>` : "";
+      const btn = p.status === "pending_approval"
+        ? `<button onclick="act('${p.id}','approve')">Approve</button><button onclick="act('${p.id}','reject')">Reject</button>` : tx;
+      return `<tr><td>${p.createdAt.slice(11, 19)}</td><td>${esc(p.proposal.supplierId)}</td><td>${p.amount} ${p.currency}<div class="mute">${p.decision.amountGEL}₾</div></td>
+        <td>${pill(p.status)}${p.attempts > 1 ? `<div class="mute">${p.attempts} attempts</div>` : ""}</td>
+        <td>${esc(p.proposal.reason)}</td>
+        <td>${failed.length ? failed.map((h) => `${pill(h.outcome)} <b>${esc(h.rule)}</b><div class="mute">${esc(h.message)}</div>`).join("") : `<span class="mute">all ${p.decision.hits.length} checks passed</span>`}${p.error ? `<div class="mute">${esc(p.error)}</div>` : ""}</td>
+        <td>${btn}</td></tr>`;
+    }).join("");
+  const a = await (await fetch("/api/audit")).json();
+  const v = await (await fetch("/api/audit/verify")).json();
+  $("verify").textContent = v.ok ? `· hash chain OK (${v.count} events, head ${v.head.slice(0, 12)}…)` : `· ⚠ chain broken at #${v.brokenAt}`;
+  $("audit").innerHTML = a.slice(-40).reverse().map((e) =>
+    `<tr><td class="mute">#${e.seq} ${e.ts.slice(11, 19)}</td><td>${esc(e.actor)}</td><td><b>${esc(e.type)}</b></td><td><code>${esc(JSON.stringify(e.data)).slice(0, 300)}</code></td></tr>`).join("");
+}
+load();
+setInterval(load, 2000);
+</script>
+</body>
+</html>
