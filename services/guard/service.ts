@@ -83,18 +83,39 @@ export async function ensureDefaultMandate() {
 
 // ---------------- Inventory / needs ----------------
 
-export function getNeeds(): Need[] {
-  return inventory.map((i) => ({
-    category: i.category,
-    unit: i.unit,
-    quantity: i.current <= i.reorderPoint ? Math.max(0, i.par - i.current) : 0,
-  }));
+// What each payment buys, in base units (kept here so the contract type stays unchanged).
+const paymentItems = new Map<string, { category: string; quantity: number }[]>();
+// When the owner last counted each category; payments after that are "on order" (not yet in the count).
+const countedAt = new Map<string, number>();
+
+/** Quantity already bought or awaiting the owner since the last count, so the agent can't buy the same need twice. */
+export function onOrder(category: string, excludePaymentId?: string): number {
+  const since = countedAt.get(category) ?? 0;
+  let total = 0;
+  for (const p of payments.values()) {
+    if (p.id === excludePaymentId || !["processing", "succeeded", "pending_approval"].includes(p.status)) continue;
+    if (Date.parse(p.createdAt) < since) continue;
+    for (const it of paymentItems.get(p.id) ?? []) if (it.category === category) total += it.quantity;
+  }
+  return total;
+}
+
+export function getNeeds(excludePaymentId?: string): Need[] {
+  return inventory.map((i) => {
+    const incoming = onOrder(i.category, excludePaymentId);
+    return {
+      category: i.category,
+      unit: i.unit,
+      quantity: i.current <= i.reorderPoint ? Math.max(0, i.par - i.current - incoming) : 0,
+    };
+  });
 }
 
 export function setInventory(category: string, current: number) {
   const item = inventory.find((i) => i.category === category);
   if (!item) throw new GuardError(404, `unknown category ${category}`);
   item.current = current;
+  countedAt.set(category, Date.now());
   audit.append("owner", "inventory.updated", { category, current });
   return item;
 }
@@ -137,6 +158,8 @@ export function resetCircuit() {
 export function resetDemo() {
   inventory.splice(0, inventory.length, ...DEMO_INVENTORY.map((i) => ({ ...i })));
   payments.clear();
+  paymentItems.clear();
+  countedAt.clear();
   circuitOpen = false;
   circuitReason = "";
   blockedAt.length = 0;
@@ -178,7 +201,7 @@ async function decide(proposal: PaymentProposal, excludePaymentId?: string) {
     checkout,
     supplier,
     productTexts,
-    needs: getNeeds(),
+    needs: getNeeds(excludePaymentId),
     spentLast7DaysGEL: spentLast7DaysGEL(),
     circuitOpen,
     alreadyPaid,
@@ -206,6 +229,7 @@ export async function proposePayment(proposal: PaymentProposal): Promise<Payment
     updatedAt: nowIso(),
   };
   payments.set(record.id, record);
+  paymentItems.set(record.id, (checkout?.lineItems ?? []).map((li) => ({ category: li.category, quantity: li.quantity * li.packSize })));
   audit.append("guard", `decision.${decision.outcome}`, {
     paymentId: record.id,
     checkoutId: proposal.checkoutId,
@@ -329,7 +353,7 @@ export function ownerSummary() {
   return {
     mandate: signedMandate,
     needs: getNeeds(),
-    inventory,
+    inventory: inventory.map((i) => ({ ...i, onOrder: onOrder(i.category) })),
     circuit: getCircuit(),
     spentLast7DaysGEL: Math.round(spentLast7DaysGEL() * 100) / 100,
     payments: listPayments(),

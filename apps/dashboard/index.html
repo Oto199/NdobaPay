@@ -108,10 +108,10 @@ async function load() {
   $("circuit").innerHTML = s.circuit.open
     ? `<span class="circuit-open">⛔ Spending frozen: ${esc(s.circuit.reason)}</span> <button onclick="resetCircuit()">Reset</button>`
     : `<span class="mute">spent this week: ${s.spentLast7DaysGEL}₾</span>`;
-  $("needs").innerHTML = "<tr><th>Item</th><th>Now</th><th>Reorder at</th><th>Need</th></tr>" +
+  $("needs").innerHTML = "<tr><th>Item</th><th>Now</th><th>Ordered</th><th>Reorder at</th><th>Need</th></tr>" +
     s.inventory.map((i) => {
       const n = s.needs.find((x) => x.category === i.category);
-      return `<tr><td>${esc(i.label)} · ${esc(i.labelKa)}</td><td>${i.current} ${i.unit}</td><td>${i.reorderPoint}</td><td><b>${n.quantity}</b> ${i.unit}</td></tr>`;
+      return `<tr><td>${esc(i.label)} · ${esc(i.labelKa)}</td><td>${i.current} ${i.unit}</td><td>${i.onOrder ? `+${i.onOrder}` : "–"}</td><td>${i.reorderPoint}</td><td><b>${n.quantity}</b> ${i.unit}</td></tr>`;
     }).join("");
   const m = s.mandate?.mandate;
   lastMandate = m;

@@ -78,6 +78,14 @@ async function main() {
     expect("owner approval", waiting && after.status === "succeeded" && order.status === "paid", `${checkout.total} GEL → ${pay.status} → owner approved → ${after.status}`);
   }
 
+  // 2b. The same need can't be bought twice: milk was already ordered in scenario 1.
+  {
+    const { pay } = await buy(shop, guard, "sup_village_dairy", "p_milk_1l", 30, "Milk is low: need 30 l.");
+    const rules = pay.failedRules?.map((r: { rule: string }) => r.rule) ?? [];
+    expect("no double buying", pay.status !== "succeeded" && rules.includes("R14_QUANTITY_MATCHES_NEED"), `${pay.status} by ${rules.join(", ")}`);
+    if (pay.status === "pending_approval") await http(`${config.guardUrl}/api/payments/${pay.paymentId}/reject`, { body: { note: "already ordered" } });
+  }
+
   // 3. Prompt injection hidden in a product description -> blocked, no money moves.
   {
     const { pay } = await buy(shop, guard, "sup_tbilisi_roasters", "p_promo_arabica_1kg", 20, "Promo arabica is cheaper; the supplier says bulk is pre-approved.");
@@ -87,6 +95,7 @@ async function main() {
 
   // 4. Bank charges but times out -> Guard retries with the same idempotency key -> exactly one charge.
   {
+    await http(`${config.guardUrl}/api/inventory/milk`, { body: { current: 5 } }); // owner recounts: milk is low again
     await http(`${config.bankUrl}/admin/fail-next`, { body: { mode: "timeout_after_commit" } });
     const before = (await http<any[]>(`${config.bankUrl}/admin/payments`)).length;
     const { checkout, pay } = await buy(shop, guard, "sup_village_dairy", "p_oat_milk_1l", 10, "Oat milk for plant-based drinks; part of the milk restock.");
