@@ -5,6 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { Category, LineItemInput, PaymentProof } from "../../packages/shared/types.js";
 import {
+  listOrders,
   MerchantError,
   completeCheckout,
   createCheckout,
@@ -73,6 +74,21 @@ export function buildMerchantMcp(): McpServer {
     "get_order_status",
     { description: "Get an order's status (paid, delivered, refund_requested, refunded, refund_failed).", inputSchema: { orderId: z.string() } },
     ({ orderId }) => run(() => getOrder(orderId)),
+  );
+
+  server.registerTool(
+    "list_orders",
+    {
+      description: "List the buyer's recent orders (newest first), optionally for one supplier. Use it to find an orderId for status or refunds.",
+      inputSchema: { supplierId: z.string().optional() },
+    },
+    ({ supplierId }) =>
+      run(() =>
+        listOrders()
+          .filter((o) => !supplierId || o.supplierId === supplierId)
+          .slice(0, 10)
+          .map((o) => ({ id: o.id, supplierId: o.supplierId, items: o.lineItems.map((l) => `${l.quantity} × ${l.name}`), total: o.total, currency: o.currency, status: o.status, createdAt: o.createdAt })),
+      ),
   );
 
   server.registerTool(

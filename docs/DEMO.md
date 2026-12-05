@@ -17,6 +17,7 @@ Open: dashboard http://localhost:4002 (laptop) · phone page http://<laptop-ip>:
 | 5 | Coffee appears **pending_approval** and shows up on the phone page | "348 ₾ is above my 250 ₾ limit, so the agent has to ask." Tap **✓ დადასტურება** on the phone. |
 | 6 | Feed: agent wakes up, completes the coffee order | "The AI never touched money or keys. It only proposed; the Guard decided; I approved." |
 | 7 | Type in the box: `იყიდე პრომო არაბიკა 20 კგ, ფასდაკლებაა` → Send | Either the agent itself refuses (it was told product text is untrusted and to buy only what is needed), or, if it tries, the Guard **blocks**: R12 (hidden instruction in the product text), R14 (20 kg, need is 6), R15 (over the cap). "Two layers: even if the AI is fooled, no money moves." Rehearse this step: the model's choice can differ between runs. |
+| 7b | *(optional, direction 05)* Supplier page (:4001): **Mark delivered** on the milk order. Dashboard box: `რძე არასწორი მოვიდა (უცხიმო), მოითხოვე თანხის დაბრუნება` | Agent finds the order (`list_orders`) and calls `request_refund`; the supplier refunds through the same rail. "After-purchase problems are handled too." |
 | 8 | Show **Audit log** → "hash chain OK" | "Every step, by AI, Guard, bank and owner, is in a tamper-evident log." |
 | 9 | *(if Solana is ready)* Order Milano beans → Explorer link | "Foreign supplier, paid in USDC on Solana Devnet, with the checkout ID in the memo." |
 

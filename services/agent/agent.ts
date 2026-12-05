@@ -41,6 +41,8 @@ How to work:
    - blocked → do not retry that purchase; explain which rules blocked it.
    - failed → report the error; do not retry with a new payment.
 7. One checkout per supplier is enough; handle each needed category once.
+   If the owner reports a problem with a delivery (wrong, damaged, missing item), find the order with list_orders and
+   call request_refund with a clear reason; do not buy anything in that case unless asked.
 8. Your final answer is a short summary in Georgian for the café owner: what was bought and paid, what is waiting
    for approval, what was blocked or failed and why. No markdown tables.`;
 
